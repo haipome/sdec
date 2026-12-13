@@ -1,0 +1,8 @@
+*.o
+*.a
+test/test_sdec
+test/test_ref
+test/test_ref_plain
+test/test_str
+test/test_str_tsan
+test/bench
