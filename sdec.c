@@ -482,6 +482,49 @@ int dec_from_str(dec_t *r, const char *s, int scale, int round)
     return dec_from_strn(r, s, strlen(s), scale, round);
 }
 
+/*
+ * Count the decimals written (w) and up to the last nonzero one (k), read
+ * at scale k, which is exact, then widen the scale toward w while it fits.
+ * The count is loose; dec_from_strn checks the string.
+ */
+int dec_from_strn_auto(dec_t *r, const char *s, size_t len)
+{
+    const char *end = s + len;
+    const char *p = memchr(s, '.', len);
+    size_t w = 0, k = 0;
+    if (p) {
+        for (p++; p < end && (unsigned)(unsigned char)*p - '0' <= 9; p++) {
+            w++;
+            if (*p != '0')
+                k = w;
+        }
+    }
+
+    dec_t x;
+    int rc;
+    if (k > DEC_MAX_SCALE) {
+        /* a bad string or a too large integer part comes first */
+        rc = dec_from_strn(&x, s, len, 0, DEC_ROUND_DOWN);
+        return rc < 0 ? rc : DEC_EPRECISION;
+    }
+    rc = dec_from_strn(&x, s, len, (int)k, DEC_ROUND_DOWN);
+    if (rc < 0)
+        return rc;
+
+    int64_t want = w < DEC_MAX_SCALE ? (int64_t)w : DEC_MAX_SCALE, c;
+    while (x.scale < want && !__builtin_mul_overflow(x.coef, (int64_t)10, &c)) {
+        x.coef = c;
+        x.scale++;
+    }
+    *r = x;
+    return DEC_OK;
+}
+
+int dec_from_str_auto(dec_t *r, const char *s)
+{
+    return dec_from_strn_auto(r, s, strlen(s));
+}
+
 static const char digits2[200] = {
     '0','0','0','1','0','2','0','3','0','4','0','5','0','6','0','7','0','8','0','9',
     '1','0','1','1','1','2','1','3','1','4','1','5','1','6','1','7','1','8','1','9',
@@ -587,6 +630,7 @@ const char *dec_strerror(int err)
     case DEC_EOVERFLOW:     return "overflow";
     case DEC_EDIVZERO:      return "division by zero";
     case DEC_EINVAL:        return "invalid argument";
+    case DEC_EPRECISION:    return "too many decimals";
     case DEC_ESIZE:         return "buffer too small";
     default:                return "unknown error";
     }

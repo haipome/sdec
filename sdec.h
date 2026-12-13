@@ -41,6 +41,7 @@ enum {
     DEC_EOVERFLOW   = -1,       /* result does not fit in int64 */
     DEC_EDIVZERO    = -2,
     DEC_EINVAL      = -3,       /* bad argument or bad string */
+    DEC_EPRECISION  = -4,       /* dec_from_str_auto: nonzero decimals past the 18th */
     DEC_ESIZE       = -5,       /* buffer too small */
 };
 
@@ -102,6 +103,17 @@ dec_t dec_normalize(dec_t a);
  */
 int dec_from_str(dec_t *r, const char *s, int scale, int round);
 int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round);
+
+/*
+ * Read a string whose scale is not known in advance, exactly: the scale
+ * is the number of decimals written, "1.50" -> {150, 2}, so the output of
+ * dec_to_str(.., false) reads back unchanged. Never rounds: trailing zeros
+ * are dropped only as far as needed to fit ("1.0000000000000000000000" ->
+ * scale 18, "50000.1200000000000000" -> scale 14). DEC_EPRECISION for a
+ * nonzero decimal past the 18th, DEC_EOVERFLOW if too large.
+ */
+int dec_from_str_auto(dec_t *r, const char *s);
+int dec_from_strn_auto(dec_t *r, const char *s, size_t len);
 
 /*
  * Write a string.

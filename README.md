@@ -54,6 +54,8 @@ dec_t dec_normalize(dec_t a);                       /* 1.500 -> 1.5 */
 
 int dec_from_str(dec_t *r, const char *s, int scale, int round);
 int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round);
+int dec_from_str_auto(dec_t *r, const char *s);    /* scale as written, exact */
+int dec_from_strn_auto(dec_t *r, const char *s, size_t len);
 int dec_to_str(char *buf, size_t size, dec_t a, bool trim); /* DEC_STR_SIZE (24) fits any value */
 const char *dec_str(dec_t a, bool trim);            /* for logs, see below */
 const char *dec_strerror(int err);
@@ -65,7 +67,8 @@ const char *dec_strerror(int err);
 
 **Strings.** Format `[+-]digits[.digits]`, no exponent, no spaces; `.5` and `5.` are accepted. Too large for int64: `DEC_EOVERFLOW`.
 The result has the scale given: missing decimals are zeros, extra ones are rounded off with `round`, usually `DEC_ROUND_DOWN`. With scale 2, `"1.5"` → `1.50`, and `"1.239"` → `1.23` (DOWN) or `1.24` (HALF_UP). It returns 1 when a nonzero decimal was rounded off (`"1.239"`, not `"1.2300"`), so input with more decimals than allowed can be rejected with `rc == 1`.
-`dec_to_str` and `dec_str` write exactly `scale` decimals when `trim` is false (`"1.5000"`), so `dec_from_str` with that scale reads it back unchanged; with `trim` true they drop trailing zeros and a bare dot (`"1.5000"` → `"1.5"`, `"2.00"` → `"2"`).
+`dec_from_str_auto` is for strings whose scale is not known in advance (config, generic logs): the scale is the number of decimals written (`"1.50"` → `{150, 2}`), and it never rounds. Trailing zeros are dropped only as far as needed to fit. A nonzero decimal past the 18th is `DEC_EPRECISION`.
+`dec_to_str` and `dec_str` write exactly `scale` decimals when `trim` is false (`"1.5000"`), so `dec_from_str` with that scale, or `dec_from_str_auto`, reads it back unchanged; with `trim` true they drop trailing zeros and a bare dot (`"1.5000"` → `"1.5"`, `"2.00"` → `"2"`).
 
 **`dec_str`** returns a thread-local buffer from a ring of `DEC_STR_RING` (8), so up to 8 calls can be arguments of one `printf`. Copy the string if it must last longer. A bad scale gives `"(invalid)"`.
 
@@ -88,6 +91,7 @@ Typical exchange use: freeze funds for an order rounding `UP`, so the frozen amo
 | `DEC_EOVERFLOW` | -1 | result does not fit in int64 |
 | `DEC_EDIVZERO` | -2 | division by zero |
 | `DEC_EINVAL` | -3 | bad scale, rounding mode or string |
+| `DEC_EPRECISION` | -4 | `dec_from_str_auto`: nonzero decimals past the 18th |
 | `DEC_ESIZE` | -5 | buffer too small |
 
 ## Build and test

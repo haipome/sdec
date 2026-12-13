@@ -332,6 +332,57 @@ static void test_from_str(void)
     CHECK(is_untouched(r));
 }
 
+static void test_from_str_auto(void)
+{
+    dec_t r;
+    const struct { const char *s; int64_t coef, scale; } ok[] = {
+        { "1.50",       150, 2 },
+        { "-0.005",     -5, 3 },
+        { "+3",         3, 0 },
+        { "5.",         5, 0 },
+        { ".5",         5, 1 },
+        { "0.000",      0, 3 },
+        { "-0",         0, 0 },
+        { "9223372036854775807.000",        INT64_MAX, 0 },  /* zeros dropped to fit */
+        { "-9.223372036854775808",          INT64_MIN, 18 },
+        { "1.0000000000000000000000",       1000000000000000000LL, 18 },
+        { "50000.1200000000000000",         5000012000000000000LL, 14 },
+        { "0.1234567890123456780000",       123456789012345678LL, 18 },
+        { "0.000000000000000001",           1, 18 },
+    };
+    for (size_t i = 0; i < sizeof(ok) / sizeof(ok[0]); i++) {
+        r = untouched;
+        CHECK(dec_from_str_auto(&r, ok[i].s) == DEC_OK);
+        CHECK(r.coef == ok[i].coef && r.scale == ok[i].scale);
+    }
+    CHECK(dec_from_strn_auto(&r, "12.3400xyz", 7) == DEC_OK);
+    CHECK(r.coef == 123400 && r.scale == 4);
+
+    /* the output of dec_to_str reads back unchanged */
+    dec_t values[] = { { 0, 0 }, { 0, 5 }, { -1, 18 }, { INT64_MAX, 3 }, { INT64_MIN, 0 }, { 120, 1 } };
+    char buf[DEC_STR_SIZE];
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
+        CHECK(dec_to_str(buf, sizeof(buf), values[i], false) > 0);
+        CHECK(dec_from_str_auto(&r, buf) == DEC_OK);
+        CHECK(r.coef == values[i].coef && r.scale == values[i].scale);
+    }
+
+    r = untouched;
+    CHECK(dec_from_str_auto(&r, "") == DEC_EINVAL);
+    CHECK(dec_from_str_auto(&r, ".") == DEC_EINVAL);
+    CHECK(dec_from_str_auto(&r, "1.2.3") == DEC_EINVAL);
+    CHECK(dec_from_str_auto(&r, "abc") == DEC_EINVAL);
+    CHECK(dec_from_str_auto(&r, "1.0000000000000000000000x") == DEC_EINVAL);
+    CHECK(dec_from_str_auto(&r, "1.1234567890123456789x") == DEC_EINVAL);    /* bad string before too precise */
+    CHECK(dec_from_str_auto(&r, "0.1234567890123456789") == DEC_EPRECISION);
+    CHECK(dec_from_str_auto(&r, "12.0000000000000000001") == DEC_EPRECISION);
+    CHECK(dec_from_str_auto(&r, "9223372036854775808") == DEC_EOVERFLOW);
+    CHECK(dec_from_str_auto(&r, "922337203685477580.81") == DEC_EOVERFLOW);
+    CHECK(dec_from_str_auto(&r, "99999999999999999999.1234567890123456789") == DEC_EOVERFLOW);
+    CHECK(is_untouched(r));
+    CHECK(strcmp(dec_strerror(DEC_EPRECISION), "too many decimals") == 0);
+}
+
 static void test_to_str(void)
 {
     char buf[DEC_STR_SIZE];
@@ -408,6 +459,7 @@ int main(void)
     test_rescale();
     test_normalize();
     test_from_str();
+    test_from_str_auto();
     test_to_str();
     test_str();
     if (fails) {

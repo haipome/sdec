@@ -68,6 +68,54 @@ static int ref_from_scale(ref_dec_t *r, const char *s, size_t len, int scale, in
 }
 
 #define CHECK(name, e1, e2, r1, r2) do { n++; if ((e1)!=(e2) || ((e1)==0 && ((r1).coef!=(r2).coef || (r1).scale!=(r2).scale))) { if (bad++ < 10) printf("%s a=%lld/%lld b=%lld/%lld s=%d rm=%d: new %d (%lld,%lld) ref %d (%lld,%lld)\n", name, (long long)a.coef,(long long)a.scale,(long long)b.coef,(long long)b.scale, sc, rm, e1,(long long)(r1).coef,(long long)(r1).scale, e2,(long long)(r2).coef,(long long)(r2).scale); } } while (0)
+/*
+ * s with the first run of decimals cut after `keep` of them; "0." in
+ * place of "." when no digit would be left
+ */
+static size_t cut(char *u, const char *s, size_t len, size_t keep)
+{
+  size_t m = 0, i = 0;
+  int intd = 0;
+  while (i < len && s[i] != '.') { intd |= s[i] >= '0' && s[i] <= '9'; u[m++] = s[i++]; }
+  if (i == len) return m;
+  i++;                                          /* the dot */
+  size_t run = 0;
+  while (i + run < len && s[i + run] >= '0' && s[i + run] <= '9') run++;
+  if (!intd && keep == 0 && run > 0) u[m++] = '0';
+  u[m++] = '.';
+  for (size_t q = 0; q < keep && q < run; q++) u[m++] = s[i + q];
+  for (size_t q = i + run; q < len; q++) u[m++] = s[q];
+  return m;
+}
+
+/*
+ * from_str_auto from the reference, which reads the scale as written:
+ * with the trailing zeros past the 18th decimal, or past what fits, cut
+ * from the string. A nonzero decimal past the 18th is DEC_EPRECISION,
+ * after a bad string or a too large integer part.
+ */
+static int ref_auto(ref_dec_t *r, const char *s, size_t len)
+{
+  size_t i = 0, w = 0, k = 0;
+  while (i < len && s[i] != '.') i++;
+  for (size_t j = i + 1; j < len && s[j] >= '0' && s[j] <= '9'; j++) { w++; if (s[j] != '0') k = w; }
+  char u[160];
+  ref_dec_t x = {111,7};
+  if (k > 18) {
+    int e = ref_dec_from_strn(&x, u, cut(u, s, len, 0));
+    return e != 0 ? e : DEC_EPRECISION;
+  }
+  size_t top = w < 18 ? w : 18;
+  int e = 0;
+  for (size_t keep = top; ; keep--) {          /* the most decimals that fit */
+    x = (ref_dec_t){111,7};
+    e = ref_dec_from_strn(&x, u, cut(u, s, len, keep));
+    if (e != REF_DEC_EOVERFLOW || keep == k) break;
+  }
+  if (e == 0) *r = x;
+  return e;
+}
+
 int main(int argc, char **argv) {
   long N = argc > 1 ? atol(argv[1]) : 3000000;
   for (long i = 0; i < N; i++) {
@@ -118,6 +166,10 @@ int main(int argc, char **argv) {
       e2 = ref_from_scale(&p2, t, len, fs, fr);
       n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { if (bad++ < 10) printf("from_str '%.*s' scale %d round %d: new %d (%lld,%lld) ref %d (%lld,%lld)\n", (int)len, t, fs, fr, e1,(long long)p1.coef,(long long)p1.scale, e2,(long long)p2.coef,(long long)p2.scale); }
 
+      p1 = (dec_t){111,7}; p2 = (ref_dec_t){111,7};
+      e1 = dec_from_strn_auto(&p1, t, len); e2 = ref_auto(&p2, t, len);
+      n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { if (bad++ < 10) printf("from_str_auto '%.*s': new %d (%lld,%lld) ref %d (%lld,%lld)\n", (int)len, t, e1,(long long)p1.coef,(long long)p1.scale, e2,(long long)p2.coef,(long long)p2.scale); }
+
       /* to_str and back gives the same value */
       if (dec_to_str(b1, sizeof b1, a, false) > 0) {
         dec_t back = {111,7};
@@ -128,6 +180,11 @@ int main(int argc, char **argv) {
   const char *fixed[] = { "", "-", "+", ".", "-.", "5.", ".5", "1..2", "1.2.3", "00000000000000000000000001", "18446744073709551615", "18446744073709551616", "-9223372036854775808", "9223372036854775808", "0.0000000000000000000", "1.0000000000000000001", "1.0000000000000000000x", "99999999999999999999.5", "-0", "+0.5" };
   for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) {
     dec_t p1 = {111,7}; ref_dec_t p2 = {111,7};
+    {
+      dec_t q1 = {111,7}; ref_dec_t q2 = {111,7};
+      int e1 = dec_from_str_auto(&q1, fixed[i]), e2 = ref_auto(&q2, fixed[i], strlen(fixed[i]));
+      n++; if (e1 != e2 || q1.coef != q2.coef || q1.scale != q2.scale) { bad++; printf("fixed auto '%s': new %d ref %d\n", fixed[i], e1, e2); }
+    }
     for (int fs = 0; fs <= 18; fs++)
       for (int fr = 0; fr < 4; fr++) {
         p1 = (dec_t){111,7}; p2 = (ref_dec_t){111,7};
