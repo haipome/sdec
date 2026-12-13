@@ -1,6 +1,6 @@
 # sdec
 
-int64 上的定点小数，C 语言，两个文件（`sdec.h`、`sdec.c`），只依赖 libc。给交易所、记账这类场景用：金额和价格要精确，舍入要可控，又要快。
+Fixed-point decimal on int64, in C. Two files (`sdec.h`, `sdec.c`), libc only. Made for exchanges and ledgers: exact amounts and prices, controlled rounding, a few nanoseconds per operation.
 
 ```c
 dec_t price, amount, quote;
@@ -10,150 +10,125 @@ dec_mul(&quote, price, amount, 8, DEC_ROUND_DOWN);     /* 61728.49814804 */
 printf("quote %s\n", dec_str(quote));
 ```
 
-## 特点
+## Design
 
-- **值类型：** `dec_t` 是两个 int64（系数 `coef` 和小数位数 `scale`），16 字节，没有指针，不分配内存，可以直接复制、嵌进结构体、原样存盘或发送。
-- **数值：** 值等于 `coef / 10^scale`，`scale` 取 0 到 18。
-- **加减精确：** 结果的小数位数取两边较大的那个。
-- **乘除和改精度：** 由调用方指定结果的小数位数和舍入方式，中间结果用 128 位计算，不会因为中间溢出而出错。
-- **出错不改输出：** 所有函数成功返回 0（转字符串返回长度），失败返回负的错误码，输出参数保持原样。溢出、除零、非法参数都会报出来，不会静默回绕（例外是 scale 不合法时的少数函数，见下面 `dec_valid()`）。
-- **字符串往返保留精度：** `"1.50"` 读进来是 `{150, 2}`，写出去还是 `"1.50"`。
-- **线程安全：** 没有全局状态；`dec_str` 用的是线程局部缓冲区。
-- **快：** 常用运算都在几纳秒（见下面的性能）。
+- **Value = `coef / 10^scale`**, `scale` in 0..18.
+- **Plain value type.** `dec_t` is two int64, 16 bytes, no pointers, no malloc. Copy it, embed it, store or send it as is (host byte order).
+- **Why `scale` is int64: alignment.** `coef` makes the struct 8-byte aligned, so a 32-bit `scale` would still take 16 bytes, 4 of them padding with undefined content. With int64 every byte is defined, so `memcmp`, hashing and storing raw bytes are safe.
+- **add/sub are exact**; the result scale is the larger of the two.
+- **mul/div/rescale** take the result scale and a rounding mode from the caller. Intermediates are 128-bit, so they never overflow.
+- **Errors:** functions return 0 (or a length) on success and a negative `DEC_E*` code on failure. The output is left untouched on failure.
+- **Strings keep the scale:** `"1.50"` reads as `{150, 2}` and writes back as `"1.50"`.
+- **Thread safe:** no global state.
 
-需要 GCC 或 Clang（用到 `__int128` 和 `__builtin_*_overflow`）。在 x86_64 上，128 位除以 64 位用一条 `divq` 指令；其它平台，或者定义了 `DEC_PLAIN_C` 时，走纯 C 实现，结果相同。头文件可以在 C++ 里用。
+Requires GCC or Clang (`__int128`, `__builtin_*_overflow`). Usable from C++. On x86_64 the 128/64 division is one `divq`; elsewhere, or with `-DDEC_PLAIN_C`, plain C with the same results.
 
-## 范围
+## Range
 
-`coef` 是 int64，所以能表示的最大值取决于小数位数：
-
-| scale | 最大值约为 | 例子 |
+| scale | max ≈ | typical use |
 |---|---|---|
-| 0 | 9.22 × 10^18 | 整数计数 |
-| 2 | 9.22 × 10^16 | 法币金额 |
-| 8 | 9.22 × 10^10（922 亿） | 加密货币数量、价格 |
-| 18 | 9.22 | 费率这类很小的数 |
+| 0 | 9.22 × 10^18 | counts |
+| 2 | 9.22 × 10^16 | fiat |
+| 8 | 9.22 × 10^10 | crypto amounts, prices |
+| 18 | 9.22 | rates |
 
-超出范围的结果返回 `DEC_EOVERFLOW`。选每种资产的精度时要算一下上限够不够用。
+Results out of range return `DEC_EOVERFLOW`. Check the limit when you choose each asset's scale.
 
-## 用法
-
-直接把 `sdec.h`、`sdec.c` 拷进项目，或者编译成静态库：
-
-```
-make            # libsdec.a
-```
-
-### 构造和读取
+## API
 
 ```c
-dec_t fee = DEC_INIT(2, 3);                 /* 0.002，静态初始化 */
-dec_t a;
-dec_make(&a, 150, 2);                       /* 1.50；scale 不在 0..18 时返回 DEC_EINVAL */
-dec_from_str(&a, "-0.005");                 /* {-5, 3} */
-dec_from_strn(&a, buf, len);                /* 不要求 NUL 结尾 */
-```
+dec_t fee = DEC_INIT(2, 3);                         /* 0.002, static init */
+int dec_make(dec_t *r, int64_t coef, int scale);
+int dec_valid(dec_t a);                             /* scale in 0..18? */
 
-字符串格式是 `[+-]数字[.数字]`：不支持指数、不支持空格，`.5`、`5.` 可以。整数部分和小数部分合起来超过 int64 返回 `DEC_EOVERFLOW`；小数超过 18 位返回 `DEC_EPRECISION`（末尾多出来的 0 不算，`"1.0000000000000000000"` 读成 scale 18）。
-
-从文件、网络、共享内存读进来的 `dec_t`，先用 `dec_valid()` 检查 scale 是否合法。`dec_mul`、`dec_div`、`dec_rescale`、`dec_to_str` 遇到不合法的 scale 返回 `DEC_EINVAL`；`dec_add`、`dec_sub`、`dec_cmp` 在两边 scale 相同时（内联快速路径）和 `dec_normalize` 为了速度不检查，结果没有意义，但不会越界访问内存。
-
-### 运算
-
-```c
-int dec_add(dec_t *r, dec_t a, dec_t b);                        /* 精确 */
-int dec_sub(dec_t *r, dec_t a, dec_t b);                        /* 精确 */
+int dec_add(dec_t *r, dec_t a, dec_t b);            /* exact */
+int dec_sub(dec_t *r, dec_t a, dec_t b);            /* exact */
 int dec_mul(dec_t *r, dec_t a, dec_t b, int scale, int round);
 int dec_div(dec_t *r, dec_t a, dec_t b, int scale, int round);
-int dec_rescale(dec_t *r, dec_t a, int scale, int round);       /* 改小数位数 */
+int dec_rescale(dec_t *r, dec_t a, int scale, int round);
 
-int dec_cmp(dec_t a, dec_t b);          /* 按数值比较：1.5 == 1.50，返回 -1、0、1 */
+int dec_cmp(dec_t a, dec_t b);                      /* by value: 1.5 == 1.50 */
 int dec_sign(dec_t a);
 int dec_is_zero(dec_t a);
-dec_t dec_normalize(dec_t a);           /* 去掉末尾的 0：1.500 -> 1.5 */
+dec_t dec_normalize(dec_t a);                       /* 1.500 -> 1.5 */
+
+int dec_from_str(dec_t *r, const char *s);
+int dec_from_strn(dec_t *r, const char *s, size_t len);
+int dec_to_str(char *buf, size_t size, dec_t a);    /* DEC_STR_SIZE (24) fits any value */
+const char *dec_str(dec_t a);                       /* for logs, see below */
+const char *dec_strerror(int err);
 ```
 
-`dec_add`、`dec_sub`、`dec_cmp` 在两边小数位数相同时是内联的快速路径。
+`dec_add`, `dec_sub` and `dec_cmp` are inline when both scales are equal.
 
-### 舍入
+**Validation.** Check a `dec_t` read from a file, the network or shared memory with `dec_valid()`. `dec_mul`, `dec_div`, `dec_rescale` and `dec_to_str` return `DEC_EINVAL` on a bad scale; the same-scale inline `dec_add`/`dec_sub`/`dec_cmp` and `dec_normalize` do not check it (their result is then meaningless, but memory safe).
 
-| 模式 | 含义 | 0.125 → 2 位 | -0.125 → 2 位 | 0.135 → 2 位 |
+**Strings.** Format `[+-]digits[.digits]`, no exponent, no spaces; `.5` and `5.` are accepted. Too large for int64: `DEC_EOVERFLOW`. More than 18 decimals (trailing zeros not counted): `DEC_EPRECISION`. `dec_to_str` always writes exactly `scale` decimals.
+
+**`dec_str`** returns a thread-local buffer from a ring of `DEC_STR_RING` (8), so up to 8 calls can be arguments of one `printf`. Copy the string if it must last longer. A bad scale gives `"(invalid)"`.
+
+## Rounding
+
+| mode | meaning | 0.125 → 2 | -0.125 → 2 | 0.135 → 2 |
 |---|---|---|---|---|
-| `DEC_ROUND_DOWN` | 向零截断 | 0.12 | -0.12 | 0.13 |
-| `DEC_ROUND_UP` | 远离零进位 | 0.13 | -0.13 | 0.14 |
-| `DEC_ROUND_HALF_UP` | 四舍五入，0.5 远离零 | 0.13 | -0.13 | 0.14 |
-| `DEC_ROUND_HALF_EVEN` | 四舍六入五成双（银行家舍入） | 0.12 | -0.12 | 0.14 |
+| `DEC_ROUND_DOWN` | toward zero | 0.12 | -0.12 | 0.13 |
+| `DEC_ROUND_UP` | away from zero | 0.13 | -0.13 | 0.14 |
+| `DEC_ROUND_HALF_UP` | nearest, ties away from zero | 0.13 | -0.13 | 0.14 |
+| `DEC_ROUND_HALF_EVEN` | nearest, ties to even | 0.12 | -0.12 | 0.14 |
 
-交易所里的常见用法（exchange_server 就是这样）：下单冻结的金额向上进位（`UP`），保证冻结的够付；成交额和手续费向下截断（`DOWN`），两边按同一个截断后的成交额结算。
+Typical exchange use: freeze funds for an order rounding `UP`, so the frozen amount always covers it; compute trade value and fees rounding `DOWN`, and settle both sides on the same truncated value.
 
-### 转字符串
+## Errors
 
-```c
-char buf[DEC_STR_SIZE];                         /* 24 字节，够放任何 dec_t */
-int len = dec_to_str(buf, sizeof(buf), a);      /* 总是写出 scale 位小数；缓冲区不够返回 DEC_ESIZE */
-
-log_info("price %s amount %s", dec_str(price), dec_str(amount));
-```
-
-`dec_str` 返回线程局部缓冲区里的字符串，每个线程有 `DEC_STR_RING`（8）个缓冲区轮流使用，所以一次 printf 的参数里可以调用最多 8 次。第 9 次会覆盖第 1 次的结果，需要长期保存的字符串要自己复制。scale 不合法时返回 `"(invalid)"`。
-
-### 错误码
-
-| 错误码 | 值 | 含义 |
+| code | value | meaning |
 |---|---|---|
-| `DEC_OK` | 0 | 成功 |
-| `DEC_EOVERFLOW` | -1 | 结果超出 int64 |
-| `DEC_EDIVZERO` | -2 | 除数为 0 |
-| `DEC_EINVAL` | -3 | 参数不合法（scale、舍入模式），或者字符串格式不对 |
-| `DEC_EPRECISION` | -4 | 字符串的小数超过 18 位（末尾的 0 不算） |
-| `DEC_ESIZE` | -5 | 缓冲区太小 |
+| `DEC_OK` | 0 | success |
+| `DEC_EOVERFLOW` | -1 | result does not fit in int64 |
+| `DEC_EDIVZERO` | -2 | division by zero |
+| `DEC_EINVAL` | -3 | bad scale, rounding mode or string |
+| `DEC_EPRECISION` | -4 | string has more than 18 decimals |
+| `DEC_ESIZE` | -5 | buffer too small |
 
-`dec_strerror(err)` 返回错误码对应的文字说明。
-
-## 测试
+## Build and test
 
 ```
-make test
-```
-
-都在 ASan 和 UBSan 下跑：
-
-- **`test/test_sdec.c`：** 每个函数、每种舍入方式、每种错误，期望值都是手算的；也检查了出错时输出参数不变。
-- **`test/test_ref.c`：** 随机输入，和 `test/ref_dec.c` 逐项对拍，比较结果、错误码、出错时的输出，包括随机变形的字符串。`ref_dec.c` 是优化之前的朴素实现。默认路径跑 300 万轮（约 2400 万项检查）；`DEC_PLAIN_C` 纯 C 路径再跑 100 万轮。
-- **`test/test_str.c`：** `dec_str` 的缓冲区轮换，以及 8 个线程同时调用；另外在 TSan 下跑一遍。
-- **`test/gen_pow10.py`：** 生成 `sdec.c` 里除以 10^k 用的倒数表，并和真正的除法对照验证。
-
-## 性能
-
-```
+make            # libsdec.a; or copy sdec.h and sdec.c into your project
+make test       # everything under ASan/UBSan, dec_str also under TSan
 make bench
 ```
 
-Intel Xeon 2.30GHz（云主机），GCC，-O2，每次运算的耗时：
+- `test/test_sdec.c`: every function, rounding mode and error, with hand-computed results.
+- `test/test_ref.c`: random inputs checked against `test/ref_dec.c`, the plain implementation before optimization: results, error codes, untouched outputs, mutated strings. 3M rounds, plus 1M on the `DEC_PLAIN_C` path.
+- `test/test_str.c`: the `dec_str` ring, and 8 threads at once.
+- `test/gen_pow10.py`: generates and verifies the reciprocal table used to divide by 10^k.
 
-| 运算 | 耗时 |
+## Performance
+
+Intel Xeon 2.30GHz (cloud VM), GCC -O2, per operation:
+
+| operation | time |
 |---|---|
-| 加法，小数位数相同 | 1.0 ns |
-| 比较，小数位数相同 | 1.0 ns |
-| 加法，小数位数 2 和 6 | 2.2 ns |
-| 乘法 价格(2) × 数量(6) → 8 位，精确 | 2.9 ns |
-| 乘法 成交额(8) × 费率(4) → 8 位，UP | 4.6 ns |
-| 除法 成交额(8) / 数量(6) → 2 位 | 4.4 ns |
-| 除法 成交额(8) / 数量(6) → 8 位 | 7.2 ns |
-| 改精度 8 → 2 位 | 2.9 ns |
-| 转字符串（8 位小数） | 12.9 ns |
-| 从字符串读（8 位小数） | 18.1 ns |
+| add, same scale | 1.0 ns |
+| cmp, same scale | 1.0 ns |
+| add, scales 2 and 6 | 2.2 ns |
+| mul price(2) × amount(6) → 8, exact | 2.9 ns |
+| mul quote(8) × rate(4) → 8, UP | 4.6 ns |
+| div quote(8) / amount(6) → 2 | 4.4 ns |
+| div quote(8) / amount(6) → 8 | 7.2 ns |
+| rescale 8 → 2 | 2.9 ns |
+| to_str (8 decimals) | 12.9 ns |
+| from_str (8 decimals) | 18.1 ns |
 
-## 为什么不用 double 或任意精度库
+## Why not double or arbitrary precision
 
-- **double：** 0.1 都表示不准，金额会出现 0.30000000000000004 这样的误差，累加和对账时问题更大。
-- **任意精度库（GMP、mpdecimal 等）：** 精确，但要分配内存，比 int64 运算慢得多，值也不能直接存盘、发送。
-- **sdec：** 金额和价格的精度在业务上本来就是固定的（每种资产几位小数），int64 加上 0 到 18 位小数足够用，换来值类型和纳秒级的速度。
+- **double** cannot hold 0.1 exactly; errors pile up in sums and reconciliation.
+- **GMP, mpdecimal and the like** are exact but allocate, are much slower, and their values cannot be stored or sent as is.
+- **sdec**: the precision of an amount or price is fixed by the business anyway (a few decimals per asset). int64 with 0..18 decimals is enough, and buys a value type and nanosecond speed.
 
-## 来源
+## Origin
 
-从 [exchange_server](https://github.com/haipome/exchange_server) 的 `utils/ut_dec` 拆出来，作为独立的库。撮合引擎的余额、订单、成交都用它计算。
+Extracted from `utils/ut_dec` of [exchange_server](https://github.com/haipome/exchange_server), where it computes balances, orders and trades.
 
-## 许可证
+## License
 
-MIT，见 [LICENSE](LICENSE)。
+MIT, see [LICENSE](LICENSE).
