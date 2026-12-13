@@ -7,7 +7,7 @@ dec_t price, amount, quote;
 dec_from_str(&price, "50000.12", 2, DEC_ROUND_DOWN);
 dec_from_str(&amount, "1.234567", 6, DEC_ROUND_DOWN);
 dec_mul(&quote, price, amount, 8, DEC_ROUND_DOWN);     /* 61728.49814804 */
-printf("quote %s\n", dec_str(quote, 0));
+printf("quote %s\n", dec_str(quote, false));
 ```
 
 ## Design
@@ -17,7 +17,7 @@ printf("quote %s\n", dec_str(quote, 0));
 - **Why `scale` is int64: alignment.** `coef` makes the struct 8-byte aligned, so a 32-bit `scale` would still take 16 bytes, 4 of them padding with undefined content. With int64 every byte is defined, so `memcmp`, hashing and storing raw bytes are safe.
 - **add/sub are exact**; the result scale is the larger of the two.
 - **mul/div/rescale** take the result scale and a rounding mode from the caller. Intermediates are 128-bit, so they never overflow.
-- **Errors:** functions return 0 (or a length) on success and a negative `DEC_E*` code on failure. The output is left untouched on failure.
+- **Errors:** functions return 0 (or a length) on success and a negative `DEC_E*` code on failure; `dec_from_str` returns 1 when it had to round. The output is left untouched on failure.
 - **Strings keep the scale:** `"1.50"` reads as `{150, 2}` and writes back as `"1.50"`.
 - **Thread safe:** no global state.
 
@@ -54,8 +54,8 @@ dec_t dec_normalize(dec_t a);                       /* 1.500 -> 1.5 */
 
 int dec_from_str(dec_t *r, const char *s, int scale, int round);
 int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round);
-int dec_to_str(char *buf, size_t size, dec_t a, int trim);  /* DEC_STR_SIZE (24) fits any value */
-const char *dec_str(dec_t a, int trim);             /* for logs, see below */
+int dec_to_str(char *buf, size_t size, dec_t a, bool trim); /* DEC_STR_SIZE (24) fits any value */
+const char *dec_str(dec_t a, bool trim);            /* for logs, see below */
 const char *dec_strerror(int err);
 ```
 
@@ -64,8 +64,8 @@ const char *dec_strerror(int err);
 **Validation.** Check a `dec_t` read from a file, the network or shared memory with `dec_valid()`. `dec_mul`, `dec_div`, `dec_rescale` and `dec_to_str` return `DEC_EINVAL` on a bad scale; the same-scale inline `dec_add`/`dec_sub`/`dec_cmp` and `dec_normalize` do not check it (their result is then meaningless, but memory safe).
 
 **Strings.** Format `[+-]digits[.digits]`, no exponent, no spaces; `.5` and `5.` are accepted. Too large for int64: `DEC_EOVERFLOW`.
-The result has the scale given: missing decimals are zeros, extra ones are rounded off with `round`, usually `DEC_ROUND_DOWN`. With scale 2, `"1.5"` → `1.50`, and `"1.239"` → `1.23` (DOWN) or `1.24` (HALF_UP).
-`dec_to_str` and `dec_str` write exactly `scale` decimals when `trim` is 0 (`"1.5000"`), so `dec_from_str` with that scale reads it back unchanged; with `trim` set they drop trailing zeros and a bare dot (`"1.5000"` → `"1.5"`, `"2.00"` → `"2"`).
+The result has the scale given: missing decimals are zeros, extra ones are rounded off with `round`, usually `DEC_ROUND_DOWN`. With scale 2, `"1.5"` → `1.50`, and `"1.239"` → `1.23` (DOWN) or `1.24` (HALF_UP). It returns 1 when a nonzero decimal was rounded off (`"1.239"`, not `"1.2300"`), so input with more decimals than allowed can be rejected with `rc == 1`.
+`dec_to_str` and `dec_str` write exactly `scale` decimals when `trim` is false (`"1.5000"`), so `dec_from_str` with that scale reads it back unchanged; with `trim` true they drop trailing zeros and a bare dot (`"1.5000"` → `"1.5"`, `"2.00"` → `"2"`).
 
 **`dec_str`** returns a thread-local buffer from a ring of `DEC_STR_RING` (8), so up to 8 calls can be arguments of one `printf`. Copy the string if it must last longer. A bad scale gives `"(invalid)"`.
 

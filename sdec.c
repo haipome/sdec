@@ -386,6 +386,7 @@ dec_t dec_normalize(dec_t a)
  * Up to 19 digits always fit in a uint64, so the overflow check is only
  * made from the 20th digit taken in on. Of the decimals past `scale`, the
  * first one and whether any other is nonzero are enough to round.
+ * Returns 1 if a nonzero decimal was dropped, 0 if the value is exact.
  */
 int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
 {
@@ -399,6 +400,7 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
     int nfrac = 0;          /* decimals taken into v */
     int first = -1;         /* the first decimal dropped, -1 if none */
     int sticky = 0;         /* a nonzero decimal dropped after it */
+    int inexact = 0;        /* a nonzero decimal was dropped */
     uint64_t v = 0;
 
     if (p < end && (*p == '-' || *p == '+')) {
@@ -449,7 +451,8 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
         /* fewer decimals than asked: pad with zeros */
         if (__builtin_mul_overflow(v, pow10_u64[scale - nfrac], &v))
             return DEC_EOVERFLOW;
-    } else if (first >= 0) {
+    } else if (first > 0 || sticky) {
+        inexact = 1;
         int up;
         switch (round) {
         case DEC_ROUND_UP:        up = first > 0 || sticky; break;
@@ -471,7 +474,7 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
         r->coef = (int64_t)v;
     }
     r->scale = scale;
-    return DEC_OK;
+    return inexact;
 }
 
 int dec_from_str(dec_t *r, const char *s, int scale, int round)
@@ -530,7 +533,7 @@ static inline char *put_uint(char *p, uint64_t u)
     return p;
 }
 
-int dec_to_str(char *buf, size_t size, dec_t a, int trim)
+int dec_to_str(char *buf, size_t size, dec_t a, bool trim)
 {
     if (!scale_ok(a.scale))
         return DEC_EINVAL;
@@ -567,7 +570,7 @@ int dec_to_str(char *buf, size_t size, dec_t a, int trim)
     return (int)n;
 }
 
-const char *dec_str(dec_t a, int trim)
+const char *dec_str(dec_t a, bool trim)
 {
     static __thread char ring[DEC_STR_RING][DEC_STR_SIZE];
     static __thread unsigned next;

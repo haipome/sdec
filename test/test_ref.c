@@ -51,18 +51,20 @@ static int ref_from_scale(ref_dec_t *r, const char *s, size_t len, int scale, in
   if (e != 0) return e;
   e = ref_dec_rescale(&y, x, scale, REF_DEC_ROUND_DOWN);
   if (e != 0) return e;
-  int up = 0;
+  int up = 0, inexact = 0;
   if (nd > 0) {
     int first = drop[0] - '0', rest = 0;
     for (size_t k = 1; k < nd; k++) rest |= drop[k] != '0';
     int odd = (int)(y.coef & 1);       /* the parity of |coef| */
+    inexact = first != 0 || rest;
     if (round == 1) up = first != 0 || rest;
     if (round == 2) up = first >= 5;
     if (round == 3) up = first > 5 || (first == 5 && (rest || odd));
   }
-  if (!up) { *r = y; return 0; }
+  if (!up) { *r = y; return inexact; }
   ref_dec_t one = { s[0] == '-' ? -1 : 1, scale };
-  return ref_dec_add(r, y, one);
+  e = ref_dec_add(r, y, one);
+  return e != 0 ? e : inexact;
 }
 
 #define CHECK(name, e1, e2, r1, r2) do { n++; if ((e1)!=(e2) || ((e1)==0 && ((r1).coef!=(r2).coef || (r1).scale!=(r2).scale))) { if (bad++ < 10) printf("%s a=%lld/%lld b=%lld/%lld s=%d rm=%d: new %d (%lld,%lld) ref %d (%lld,%lld)\n", name, (long long)a.coef,(long long)a.scale,(long long)b.coef,(long long)b.scale, sc, rm, e1,(long long)(r1).coef,(long long)(r1).scale, e2,(long long)(r2).coef,(long long)(r2).scale); } } while (0)
@@ -96,11 +98,11 @@ int main(int argc, char **argv) {
       char b1[DEC_STR_SIZE + 8], b2[DEC_STR_SIZE + 8];
       size_t sz = rnd()%6 ? sizeof b1 : rnd()%24;
       memset(b1, 'Z', sizeof b1); memset(b2, 'Z', sizeof b2);
-      int l1 = dec_to_str(b1, sz, a, 0), l2 = ref_dec_to_str(b2, sz, A);
+      int l1 = dec_to_str(b1, sz, a, false), l2 = ref_dec_to_str(b2, sz, A);
       n++; if (l1 != l2 || memcmp(b1, b2, sizeof b1)) { if (bad++ < 10) printf("to_str %lld/%d sz %zu: %d '%s' vs %d '%s'\n", (long long)ac, as, sz, l1, b1, l2, b2); }
       /* trim: the same as the reference on the normalized value */
       memset(b1, 'Z', sizeof b1); memset(b2, 'Z', sizeof b2);
-      l1 = dec_to_str(b1, sz, a, 1); l2 = ref_dec_to_str(b2, sz, ref_dec_normalize(A));
+      l1 = dec_to_str(b1, sz, a, true); l2 = ref_dec_to_str(b2, sz, ref_dec_normalize(A));
       n++; if (l1 != l2 || memcmp(b1, b2, sizeof b1)) { if (bad++ < 10) printf("to_str trim %lld/%d sz %zu: %d '%s' vs %d '%s'\n", (long long)ac, as, sz, l1, b1, l2, b2); }
       char t[64];
       ref_dec_to_str(t, sizeof t, A);
@@ -117,7 +119,7 @@ int main(int argc, char **argv) {
       n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { if (bad++ < 10) printf("from_str '%.*s' scale %d round %d: new %d (%lld,%lld) ref %d (%lld,%lld)\n", (int)len, t, fs, fr, e1,(long long)p1.coef,(long long)p1.scale, e2,(long long)p2.coef,(long long)p2.scale); }
 
       /* to_str and back gives the same value */
-      if (dec_to_str(b1, sizeof b1, a, 0) > 0) {
+      if (dec_to_str(b1, sizeof b1, a, false) > 0) {
         dec_t back = {111,7};
         n++; if (dec_from_str(&back, b1, (int)a.scale, (int)(rnd()%4)) != DEC_OK || back.coef != a.coef || back.scale != a.scale) { if (bad++ < 10) printf("round trip %lld/%d\n", (long long)ac, as); }
       }

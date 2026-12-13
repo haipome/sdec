@@ -23,7 +23,7 @@ static int fails;
 static int is(dec_t r, const char *s)
 {
     char buf[DEC_STR_SIZE];
-    if (dec_to_str(buf, sizeof(buf), r, 0) < 0)
+    if (dec_to_str(buf, sizeof(buf), r, false) < 0)
         return 0;
     return strcmp(buf, s) == 0;
 }
@@ -290,14 +290,25 @@ static void test_from_str(void)
     for (size_t i = 0; i < sizeof(rc) / sizeof(rc[0]); i++) {
         const char *want[4] = { rc[i].down, rc[i].up, rc[i].half_up, rc[i].half_even };
         for (int m = 0; m < 4; m++) {
-            CHECK(dec_from_str(&r, rc[i].s, rc[i].scale, m) == DEC_OK);
+            int exact = strcmp(rc[i].s, "1.230000") == 0;   /* only zeros dropped */
+            CHECK(dec_from_str(&r, rc[i].s, rc[i].scale, m) == (exact ? DEC_OK : 1));
             CHECK(r.scale == rc[i].scale);
             CHECK(is(r, want[m]));
         }
     }
-    CHECK(dec_from_str(&r, "-9223372036854775807.9", 0, DEC_ROUND_UP) == DEC_OK);
+    CHECK(dec_from_str(&r, "-9223372036854775807.9", 0, DEC_ROUND_UP) == 1);
     CHECK(r.coef == INT64_MIN);
-    CHECK(dec_from_str(&r, "922337203685477580.8", 0, DEC_ROUND_DOWN) == DEC_OK);
+    CHECK(dec_from_str(&r, "922337203685477580.8", 0, DEC_ROUND_DOWN) == 1);
+
+    /* 1 tells a rounded value from an exact one, whatever the mode */
+    CHECK(dec_from_str(&r, "1.2300", 2, DEC_ROUND_DOWN) == DEC_OK);
+    CHECK(dec_from_str(&r, "1.23", 4, DEC_ROUND_DOWN) == DEC_OK);
+    CHECK(dec_from_str(&r, "1.239", 2, DEC_ROUND_DOWN) == 1);
+    CHECK(is(r, "1.23"));
+    CHECK(dec_from_str(&r, "1.2300000000000000000000001", 2, DEC_ROUND_DOWN) == 1);
+    CHECK(dec_from_str(&r, "0.000", 0, DEC_ROUND_UP) == DEC_OK);
+    CHECK(dec_from_str(&r, "-0.001", 2, DEC_ROUND_DOWN) == 1);
+    CHECK(r.coef == 0);
 
     /* errors */
     r = untouched;
@@ -324,39 +335,39 @@ static void test_from_str(void)
 static void test_to_str(void)
 {
     char buf[DEC_STR_SIZE];
-    CHECK(dec_to_str(buf, sizeof(buf), d("1.50"), 0) == 4);
+    CHECK(dec_to_str(buf, sizeof(buf), d("1.50"), false) == 4);
     CHECK(strcmp(buf, "1.50") == 0);
-    CHECK(dec_to_str(buf, sizeof(buf), d("-0.005"), 0) == 6);
+    CHECK(dec_to_str(buf, sizeof(buf), d("-0.005"), false) == 6);
     CHECK(strcmp(buf, "-0.005") == 0);
 
     /* the longest: INT64_MIN with 1 to 18 decimals fills DEC_STR_SIZE */
     dec_t min = { INT64_MIN, 18 };
-    CHECK(dec_to_str(buf, sizeof(buf), min, 0) == 21);
+    CHECK(dec_to_str(buf, sizeof(buf), min, false) == 21);
     CHECK(strcmp(buf, "-9.223372036854775808") == 0);
     dec_t min1 = { INT64_MIN, 1 };
-    CHECK(dec_to_str(buf, sizeof(buf), min1, 0) == 21);
+    CHECK(dec_to_str(buf, sizeof(buf), min1, false) == 21);
     CHECK(strcmp(buf, "-922337203685477580.8") == 0);
 
     /* a buffer of exactly the length and the NUL is enough */
     char small[5];
-    CHECK(dec_to_str(small, sizeof(small), d("1.50"), 0) == 4);
-    CHECK(dec_to_str(small, 4, d("1.50"), 0) == DEC_ESIZE);
+    CHECK(dec_to_str(small, sizeof(small), d("1.50"), false) == 4);
+    CHECK(dec_to_str(small, 4, d("1.50"), false) == DEC_ESIZE);
 
     /* trim: trailing zeros and a bare dot dropped; the size needed is the trimmed one */
-    CHECK(dec_to_str(buf, sizeof(buf), d("1.5000"), 1) == 3);
+    CHECK(dec_to_str(buf, sizeof(buf), d("1.5000"), true) == 3);
     CHECK(strcmp(buf, "1.5") == 0);
-    CHECK(dec_to_str(buf, sizeof(buf), d("-2.00"), 1) == 2);
+    CHECK(dec_to_str(buf, sizeof(buf), d("-2.00"), true) == 2);
     CHECK(strcmp(buf, "-2") == 0);
-    CHECK(dec_to_str(buf, sizeof(buf), d("100"), 1) == 3);
+    CHECK(dec_to_str(buf, sizeof(buf), d("100"), true) == 3);
     CHECK(strcmp(buf, "100") == 0);
-    CHECK(dec_to_str(small, 4, d("1.50"), 1) == 3);
+    CHECK(dec_to_str(small, 4, d("1.50"), true) == 3);
     CHECK(strcmp(small, "1.5") == 0);
 
     /* every value comes back from its string, scale included */
     dec_t values[] = { { 0, 0 }, { 0, 5 }, { -1, 18 }, { INT64_MAX, 3 }, { 120, 1 } };
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
         dec_t back;
-        CHECK(dec_to_str(buf, sizeof(buf), values[i], 0) > 0);
+        CHECK(dec_to_str(buf, sizeof(buf), values[i], false) > 0);
         CHECK(dec_from_str(&back, buf, (int)values[i].scale, DEC_ROUND_DOWN) == DEC_OK);
         CHECK(back.coef == values[i].coef);
         CHECK(back.scale == values[i].scale);
@@ -368,20 +379,20 @@ static void test_str(void)
     dec_t price = DEC_INIT(5000012, 2);
     dec_t bad = DEC_INIT(1, 19);
     char line[128];
-    snprintf(line, sizeof(line), "%s %s", dec_str(price, 0), dec_str(bad, 0));
+    snprintf(line, sizeof(line), "%s %s", dec_str(price, false), dec_str(bad, false));
     CHECK(strcmp(line, "50000.12 (invalid)") == 0);
-    CHECK(strcmp(dec_str(bad, 1), "(invalid)") == 0);
+    CHECK(strcmp(dec_str(bad, true), "(invalid)") == 0);
 
     /* trim: trailing zeros and a bare dot dropped */
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(15000, 4), 0), "1.5000") == 0);
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(15000, 4), 1), "1.5") == 0);
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(-1200, 3), 1), "-1.2") == 0);
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(200, 2), 1), "2") == 0);
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(100, 0), 1), "100") == 0);
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(0, 3), 1), "0") == 0);
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(1, 18), 1), "0.000000000000000001") == 0);
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(5000012, 2), 1), "50000.12") == 0);
-    CHECK(strcmp(dec_str((dec_t)DEC_INIT(INT64_MIN, 18), 1), "-9.223372036854775808") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(15000, 4), false), "1.5000") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(15000, 4), true), "1.5") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(-1200, 3), true), "-1.2") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(200, 2), true), "2") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(100, 0), true), "100") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(0, 3), true), "0") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(1, 18), true), "0.000000000000000001") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(5000012, 2), true), "50000.12") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(INT64_MIN, 18), true), "-9.223372036854775808") == 0);
 
     CHECK(strcmp(dec_strerror(DEC_OK), dec_strerror(DEC_EOVERFLOW)) != 0);
     CHECK(dec_strerror(12345) != NULL);

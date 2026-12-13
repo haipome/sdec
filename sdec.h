@@ -6,14 +6,15 @@
  * dec_t is a plain value type: two int64, 16 bytes, no padding, no malloc.
  * Safe to copy, embed and memcpy. It can be stored or sent as it is (host
  * byte order); check data from outside with dec_valid() before using it.
- * Functions return 0 (or a positive length) on success and a negative
- * DEC_E* code on failure. On failure the output is left untouched.
+ * Functions return 0 (or a positive length, or 1 for a rounded string) on
+ * success and a negative DEC_E* code on failure. On failure the output is left untouched.
  *
  * Requires GCC or Clang (__int128, __builtin_*_overflow).
  */
 #ifndef _SDEC_H_
 #define _SDEC_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -90,22 +91,30 @@ dec_t dec_normalize(dec_t a);
  * The result has the scale given (0..18): missing decimals are zeros,
  * decimals past it are rounded off with `round`, usually DEC_ROUND_DOWN:
  * "1.5" -> {150, 2}, "1.239" -> {123, 2} DOWN, {124, 2} HALF_UP.
+ *
+ * Returns 0 if the value is exact, 1 if it was rounded (a nonzero decimal
+ * past `scale`: "1.239" but not "1.2300" at scale 2), or a negative DEC_E*
+ * code. To reject input with too many decimals, check for 1:
+ *
+ *     rc = dec_from_str(&price, s, 2, DEC_ROUND_DOWN);
+ *     if (rc < 0)  ... not a number, or too large
+ *     if (rc == 1) ... more decimals than the price allows
  */
 int dec_from_str(dec_t *r, const char *s, int scale, int round);
 int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round);
 
 /*
  * Write a string.
- * trim == 0: exactly `scale` decimals ("1.5000"), so dec_from_str with
+ * trim false: exactly `scale` decimals ("1.5000"), so dec_from_str with
  * that scale gives back the same value.
- * trim != 0: trailing zeros dropped, and the dot if nothing is left after
+ * trim true: trailing zeros dropped, and the dot if nothing is left after
  * it ("1.5000" -> "1.5", "2.00" -> "2"); the same as dec_normalize first.
  *
  * dec_to_str writes into buf and returns the length (without NUL).
  *
  * dec_str returns the string, for logs and messages:
  *
- *     log_info("price %s amount %s", dec_str(price, 0), dec_str(amount, 1));
+ *     log_info("price %s amount %s", dec_str(price, false), dec_str(amount, true));
  *
  * Thread safe: the text is in buffers of the calling thread, DEC_STR_RING
  * of them used in turn, so that as many calls can be the arguments of one
@@ -113,8 +122,8 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round);
  * copy a string that has to last longer. "(invalid)" for a bad scale.
  */
 #define DEC_STR_RING    8
-int dec_to_str(char *buf, size_t size, dec_t a, int trim);
-const char *dec_str(dec_t a, int trim);
+int dec_to_str(char *buf, size_t size, dec_t a, bool trim);
+const char *dec_str(dec_t a, bool trim);
 
 const char *dec_strerror(int err);
 
