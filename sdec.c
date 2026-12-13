@@ -384,11 +384,12 @@ dec_t dec_normalize(dec_t a)
 
 /*
  * Up to 19 digits always fit in a uint64, so the overflow check is only
- * made from the 20th digit taken in on.
+ * made from the 20th digit taken in on. Of the decimals past `scale`, the
+ * first one and whether any other is nonzero are enough to round.
  */
-int dec_from_strn(dec_t *r, const char *s, size_t len, int scale)
+int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
 {
-    if (scale != DEC_SCALE_AUTO && !scale_ok(scale))
+    if (!scale_ok(scale) || !round_ok(round))
         return DEC_EINVAL;
 
     const char *p = s, *end = s + len;
@@ -396,7 +397,8 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale)
     int ndigits = 0;        /* digits seen */
     int taken = 0;          /* digits taken into v */
     int nfrac = 0;          /* decimals taken into v */
-    int limit = scale == DEC_SCALE_AUTO ? DEC_MAX_SCALE : scale;
+    int first = -1;         /* the first decimal dropped, -1 if none */
+    int sticky = 0;         /* a nonzero decimal dropped after it */
     uint64_t v = 0;
 
     if (p < end && (*p == '-' || *p == '+')) {
@@ -424,11 +426,11 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale)
                 break;
             }
             ndigits++;
-            if (nfrac == limit) {
-                /* auto: decimals past the 18th only if they are zeros;
-                 * a given scale: the rest are dropped, toward zero */
-                if (scale == DEC_SCALE_AUTO && d != 0)
-                    return DEC_EPRECISION;
+            if (nfrac == scale) {
+                if (first < 0)
+                    first = (int)d;
+                else
+                    sticky |= d != 0;
                 continue;
             }
             nfrac++;
@@ -442,10 +444,22 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale)
         return DEC_EINVAL;
     if (ndigits == 0)
         return DEC_EINVAL;
-    if (scale == DEC_SCALE_AUTO)
-        scale = nfrac;
-    else if (nfrac < scale && __builtin_mul_overflow(v, pow10_u64[scale - nfrac], &v))
-        return DEC_EOVERFLOW;           /* fewer decimals than asked: pad */
+
+    if (nfrac < scale) {
+        /* fewer decimals than asked: pad with zeros */
+        if (__builtin_mul_overflow(v, pow10_u64[scale - nfrac], &v))
+            return DEC_EOVERFLOW;
+    } else if (first >= 0) {
+        int up;
+        switch (round) {
+        case DEC_ROUND_UP:        up = first > 0 || sticky; break;
+        case DEC_ROUND_HALF_UP:   up = first >= 5; break;
+        case DEC_ROUND_HALF_EVEN: up = first > 5 || (first == 5 && (sticky || (v & 1))); break;
+        default:                  up = 0; break;
+        }
+        if (up && __builtin_add_overflow(v, 1, &v))
+            return DEC_EOVERFLOW;
+    }
 
     if (neg) {
         if (v > (uint64_t)INT64_MAX + 1)
@@ -460,9 +474,9 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale)
     return DEC_OK;
 }
 
-int dec_from_str(dec_t *r, const char *s, int scale)
+int dec_from_str(dec_t *r, const char *s, int scale, int round)
 {
-    return dec_from_strn(r, s, strlen(s), scale);
+    return dec_from_strn(r, s, strlen(s), scale, round);
 }
 
 static const char digits2[200] = {
@@ -570,7 +584,6 @@ const char *dec_strerror(int err)
     case DEC_EOVERFLOW:     return "overflow";
     case DEC_EDIVZERO:      return "division by zero";
     case DEC_EINVAL:        return "invalid argument";
-    case DEC_EPRECISION:    return "too many decimals";
     case DEC_ESIZE:         return "buffer too small";
     default:                return "unknown error";
     }

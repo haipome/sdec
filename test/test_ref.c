@@ -26,27 +26,45 @@ static int64_t rv(void){
 }
 static long bad = 0, n = 0;
 
-/* from_str with a given scale, from the reference: drop the decimals past
- * `scale` from the first run of digits after the first dot, read the rest
- * as written, pad it to `scale` */
-static int ref_from_scale(ref_dec_t *r, const char *s, size_t len, int scale)
+/*
+ * from_str from the reference: drop the decimals past `scale` from the
+ * first run of digits after the first dot, read the rest as written and
+ * pad it to `scale`, which is the DOWN result; then step one unit away
+ * from zero if the dropped digits ask for it.
+ */
+static int ref_from_scale(ref_dec_t *r, const char *s, size_t len, int scale, int round)
 {
+  if (scale < 0 || scale > 18 || round < 0 || round > 3) return REF_DEC_EINVAL;
   char u[128]; size_t m = 0, i = 0;
+  char drop[128]; size_t nd = 0;
   int intdigits = 0;
   while (i < len && s[i] != '.') { intdigits += s[i] >= '0' && s[i] <= '9'; u[m++] = s[i++]; }
   if (i < len) {
     /* ".5" at scale 0 is 0, but "." is not a number: write "0." */
     if (!intdigits && scale == 0 && i + 1 < len && s[i+1] >= '0' && s[i+1] <= '9') u[m++] = '0';
     u[m++] = s[i++];
-    for (int k = 0; i < len && s[i] >= '0' && s[i] <= '9'; i++, k++) if (k < scale) u[m++] = s[i];
+    for (int k = 0; i < len && s[i] >= '0' && s[i] <= '9'; i++, k++) { if (k < scale) u[m++] = s[i]; else drop[nd++] = s[i]; }
     while (i < len) u[m++] = s[i++];
   }
-  ref_dec_t x = {111,7};
+  ref_dec_t x = {111,7}, y = {111,7};
   int e = ref_dec_from_strn(&x, u, m);
   if (e != 0) return e;
-  if (x.scale > scale) return -99;        /* cannot happen */
-  return ref_dec_rescale(r, x, scale, REF_DEC_ROUND_DOWN);
+  e = ref_dec_rescale(&y, x, scale, REF_DEC_ROUND_DOWN);
+  if (e != 0) return e;
+  int up = 0;
+  if (nd > 0) {
+    int first = drop[0] - '0', rest = 0;
+    for (size_t k = 1; k < nd; k++) rest |= drop[k] != '0';
+    int odd = (int)(y.coef & 1);       /* the parity of |coef| */
+    if (round == 1) up = first != 0 || rest;
+    if (round == 2) up = first >= 5;
+    if (round == 3) up = first > 5 || (first == 5 && (rest || odd));
+  }
+  if (!up) { *r = y; return 0; }
+  ref_dec_t one = { s[0] == '-' ? -1 : 1, scale };
+  return ref_dec_add(r, y, one);
 }
+
 #define CHECK(name, e1, e2, r1, r2) do { n++; if ((e1)!=(e2) || ((e1)==0 && ((r1).coef!=(r2).coef || (r1).scale!=(r2).scale))) { if (bad++ < 10) printf("%s a=%lld/%lld b=%lld/%lld s=%d rm=%d: new %d (%lld,%lld) ref %d (%lld,%lld)\n", name, (long long)a.coef,(long long)a.scale,(long long)b.coef,(long long)b.scale, sc, rm, e1,(long long)(r1).coef,(long long)(r1).scale, e2,(long long)(r2).coef,(long long)(r2).scale); } } while (0)
 int main(int argc, char **argv) {
   long N = argc > 1 ? atol(argv[1]) : 3000000;
@@ -92,28 +110,28 @@ int main(int argc, char **argv) {
       else if (m == 2 && len < 40) { size_t z = rnd()%25; memmove(t + 1 + z, t + 1, len); for (size_t q=0;q<z;q++) t[1+q] = (rnd()%3)?'0':"123456789."[rnd()%10]; len += z; t[len] = 0; }
       else if (m == 3 && len < 40) { size_t z = rnd()%25; for (size_t q=0;q<z;q++) t[len+q] = (rnd()%4)?'0':"123456789."[rnd()%10]; len += z; t[len] = 0; }
       dec_t p1 = {111,7}; ref_dec_t p2 = {111,7};
-      e1 = dec_from_strn(&p1, t, len, DEC_SCALE_AUTO); e2 = ref_dec_from_strn(&p2, t, len);
-      n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { if (bad++ < 10) printf("from_str '%.*s': new %d (%lld,%lld) ref %d (%lld,%lld)\n", (int)len, t, e1,(long long)p1.coef,(long long)p1.scale, e2,(long long)p2.coef,(long long)p2.scale); }
+      int fs = rnd()%4 ? (int)A.scale + (int)(rnd()%5) - 2 : (int)(rnd()%23) - 2;   /* near the written scale, now and then bad */
+      int fr = rnd()%32 ? (int)(rnd()%4) : (int)(rnd()%6) - 1;
+      e1 = dec_from_strn(&p1, t, len, fs, fr);
+      e2 = ref_from_scale(&p2, t, len, fs, fr);
+      n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { if (bad++ < 10) printf("from_str '%.*s' scale %d round %d: new %d (%lld,%lld) ref %d (%lld,%lld)\n", (int)len, t, fs, fr, e1,(long long)p1.coef,(long long)p1.scale, e2,(long long)p2.coef,(long long)p2.scale); }
 
-      /* a given scale: the same as dropping the extra decimals from the
-       * string, reading it as written, and padding to the scale */
-      int fs = (int)(rnd()%19);
-      p1 = (dec_t){111,7}; p2 = (ref_dec_t){111,7};
-      e1 = dec_from_strn(&p1, t, len, fs);
-      e2 = ref_from_scale(&p2, t, len, fs);
-      n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { if (bad++ < 10) printf("from_str '%.*s' scale %d: new %d (%lld,%lld) ref %d (%lld,%lld)\n", (int)len, t, fs, e1,(long long)p1.coef,(long long)p1.scale, e2,(long long)p2.coef,(long long)p2.scale); }
+      /* to_str and back gives the same value */
+      if (dec_to_str(b1, sizeof b1, a, 0) > 0) {
+        dec_t back = {111,7};
+        n++; if (dec_from_str(&back, b1, (int)a.scale, (int)(rnd()%4)) != DEC_OK || back.coef != a.coef || back.scale != a.scale) { if (bad++ < 10) printf("round trip %lld/%d\n", (long long)ac, as); }
+      }
     }
   }
   const char *fixed[] = { "", "-", "+", ".", "-.", "5.", ".5", "1..2", "1.2.3", "00000000000000000000000001", "18446744073709551615", "18446744073709551616", "-9223372036854775808", "9223372036854775808", "0.0000000000000000000", "1.0000000000000000001", "1.0000000000000000000x", "99999999999999999999.5", "-0", "+0.5" };
   for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) {
     dec_t p1 = {111,7}; ref_dec_t p2 = {111,7};
-    int e1 = dec_from_str(&p1, fixed[i], DEC_SCALE_AUTO), e2 = ref_dec_from_str(&p2, fixed[i]);
-    n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { bad++; printf("fixed '%s': new %d ref %d\n", fixed[i], e1, e2); }
-    for (int fs = 0; fs <= 18; fs++) {
-      p1 = (dec_t){111,7}; p2 = (ref_dec_t){111,7};
-      e1 = dec_from_str(&p1, fixed[i], fs); e2 = ref_from_scale(&p2, fixed[i], strlen(fixed[i]), fs);
-      n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { bad++; printf("fixed '%s' scale %d: new %d ref %d\n", fixed[i], fs, e1, e2); }
-    }
+    for (int fs = 0; fs <= 18; fs++)
+      for (int fr = 0; fr < 4; fr++) {
+        p1 = (dec_t){111,7}; p2 = (ref_dec_t){111,7};
+        int e1 = dec_from_str(&p1, fixed[i], fs, fr), e2 = ref_from_scale(&p2, fixed[i], strlen(fixed[i]), fs, fr);
+        n++; if (e1 != e2 || p1.coef != p2.coef || p1.scale != p2.scale) { bad++; printf("fixed '%s' scale %d round %d: new %d ref %d\n", fixed[i], fs, fr, e1, e2); }
+      }
   }
   printf("%ld checks, %ld mismatches\n", n, bad);
   return bad != 0;

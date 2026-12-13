@@ -63,6 +63,6 @@ int main(void)
     BENCH("rescale 2 -> 8", { dec_rescale(&r, price[i], 8, DEC_ROUND_DOWN); acc += r.coef; });
     char buf[DEC_STR_SIZE];
     BENCH("to_str (8 decimals)", { acc += dec_to_str(buf, sizeof(buf), quote[i], 0); });
-    BENCH("from_str (8 decimals)", { dec_from_str(&r, str[i], DEC_SCALE_AUTO); acc += r.coef; });
+    BENCH("from_str (8 decimals)", { dec_from_str(&r, str[i], 8, DEC_ROUND_DOWN); acc += r.coef; });
     return 0;
 }
