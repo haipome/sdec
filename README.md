@@ -125,10 +125,6 @@ Intel Xeon 2.30GHz (cloud VM), GCC -O2, per operation:
 - **GMP, mpdecimal and the like** are exact but allocate, are much slower, and their values cannot be stored or sent as is.
 - **sdec**: the precision of an amount or price is fixed by the business anyway (a few decimals per asset). int64 with 0..18 decimals is enough, and buys a value type and nanosecond speed.
 
-## Origin
-
-Extracted from `utils/ut_dec` of [exchange_server](https://github.com/haipome/exchange_server), where it computes balances, orders and trades.
-
 ## License
 
 MIT, see [LICENSE](LICENSE).
