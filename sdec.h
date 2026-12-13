@@ -97,9 +97,13 @@ int dec_from_strn(dec_t *r, const char *s, size_t len);
 int dec_to_str(char *buf, size_t size, dec_t a);
 
 /*
- * The string form of a, as dec_to_str writes it, for logs and messages:
+ * The string form of a, for logs and messages:
  *
- *     log_info("price %s amount %s", dec_str(price), dec_str(amount));
+ *     log_info("price %s amount %s", dec_str(price, 0), dec_str(amount, 1));
+ *
+ * trim == 0: as dec_to_str writes it, exactly `scale` decimals ("1.5000").
+ * trim != 0: trailing zeros dropped, and the dot if nothing is left after
+ * it ("1.5000" -> "1.5", "2.00" -> "2"); the same as dec_normalize first.
  *
  * Thread safe: the text is in buffers of the calling thread, DEC_STR_RING
  * of them used in turn, so that as many calls can be the arguments of one
@@ -107,7 +111,7 @@ int dec_to_str(char *buf, size_t size, dec_t a);
  * copy a string that has to last longer. "(invalid)" for a bad scale.
  */
 #define DEC_STR_RING    8
-const char *dec_str(dec_t a);
+const char *dec_str(dec_t a, int trim);
 
 const char *dec_strerror(int err);
 

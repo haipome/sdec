@@ -309,8 +309,20 @@ static void test_str(void)
     dec_t price = DEC_INIT(5000012, 2);
     dec_t bad = DEC_INIT(1, 19);
     char line[128];
-    snprintf(line, sizeof(line), "%s %s", dec_str(price), dec_str(bad));
+    snprintf(line, sizeof(line), "%s %s", dec_str(price, 0), dec_str(bad, 0));
     CHECK(strcmp(line, "50000.12 (invalid)") == 0);
+    CHECK(strcmp(dec_str(bad, 1), "(invalid)") == 0);
+
+    /* trim: trailing zeros and a bare dot dropped */
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(15000, 4), 0), "1.5000") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(15000, 4), 1), "1.5") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(-1200, 3), 1), "-1.2") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(200, 2), 1), "2") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(100, 0), 1), "100") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(0, 3), 1), "0") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(1, 18), 1), "0.000000000000000001") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(5000012, 2), 1), "50000.12") == 0);
+    CHECK(strcmp(dec_str((dec_t)DEC_INIT(INT64_MIN, 18), 1), "-9.223372036854775808") == 0);
 
     CHECK(strcmp(dec_strerror(DEC_OK), dec_strerror(DEC_EOVERFLOW)) != 0);
     CHECK(dec_strerror(12345) != NULL);

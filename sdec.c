@@ -537,13 +537,23 @@ int dec_to_str(char *buf, size_t size, dec_t a)
     return (int)n;
 }
 
-const char *dec_str(dec_t a)
+const char *dec_str(dec_t a, int trim)
 {
     static __thread char ring[DEC_STR_RING][DEC_STR_SIZE];
     static __thread unsigned next;
     char *buf = ring[next++ % DEC_STR_RING];
-    if (dec_to_str(buf, DEC_STR_SIZE, a) < 0)
+    int n = dec_to_str(buf, DEC_STR_SIZE, a);
+    if (n < 0)
         return "(invalid)";
+    if (trim && a.scale > 0) {
+        /* there is a dot, so the loop stops at it at the latest */
+        char *p = buf + n;
+        while (p[-1] == '0')
+            p--;
+        if (p[-1] == '.')
+            p--;
+        *p = '\0';
+    }
     return buf;
 }
 

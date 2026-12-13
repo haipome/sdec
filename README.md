@@ -7,7 +7,7 @@ dec_t price, amount, quote;
 dec_from_str(&price, "50000.12");
 dec_from_str(&amount, "1.234567");
 dec_mul(&quote, price, amount, 8, DEC_ROUND_DOWN);     /* 61728.49814804 */
-printf("quote %s\n", dec_str(quote));
+printf("quote %s\n", dec_str(quote, 0));
 ```
 
 ## Design
@@ -55,7 +55,7 @@ dec_t dec_normalize(dec_t a);                       /* 1.500 -> 1.5 */
 int dec_from_str(dec_t *r, const char *s);
 int dec_from_strn(dec_t *r, const char *s, size_t len);
 int dec_to_str(char *buf, size_t size, dec_t a);    /* DEC_STR_SIZE (24) fits any value */
-const char *dec_str(dec_t a);                       /* for logs, see below */
+const char *dec_str(dec_t a, int trim);             /* for logs, see below */
 const char *dec_strerror(int err);
 ```
 
@@ -65,7 +65,7 @@ const char *dec_strerror(int err);
 
 **Strings.** Format `[+-]digits[.digits]`, no exponent, no spaces; `.5` and `5.` are accepted. Too large for int64: `DEC_EOVERFLOW`. More than 18 decimals (trailing zeros not counted): `DEC_EPRECISION`. `dec_to_str` always writes exactly `scale` decimals.
 
-**`dec_str`** returns a thread-local buffer from a ring of `DEC_STR_RING` (8), so up to 8 calls can be arguments of one `printf`. Copy the string if it must last longer. A bad scale gives `"(invalid)"`.
+**`dec_str`** writes exactly `scale` decimals when `trim` is 0 (`"1.5000"`), like `dec_to_str`; with `trim` set it drops trailing zeros and a bare dot (`"1.5000"` → `"1.5"`, `"2.00"` → `"2"`). It returns a thread-local buffer from a ring of `DEC_STR_RING` (8), so up to 8 calls can be arguments of one `printf`. Copy the string if it must last longer. A bad scale gives `"(invalid)"`.
 
 ## Rounding
 

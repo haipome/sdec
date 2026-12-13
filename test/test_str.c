@@ -15,7 +15,10 @@ static void *worker(void *arg)
     for (int i = 0; i < 200000; i++) {
         dec_t a = { id * 1000003 + i, (int64_t)(i % 19) };
         dec_to_str(want, sizeof want, a);
-        if (strcmp(dec_str(a), want) != 0) __atomic_add_fetch(&fails, 1, __ATOMIC_RELAXED);
+        if (strcmp(dec_str(a, 0), want) != 0) __atomic_add_fetch(&fails, 1, __ATOMIC_RELAXED);
+        a.coef *= (int64_t)(i % 7 == 0 ? 1000 : 1);     /* some with trailing zeros */
+        dec_to_str(want, sizeof want, dec_normalize(a));
+        if (strcmp(dec_str(a, 1), want) != 0) __atomic_add_fetch(&fails, 1, __ATOMIC_RELAXED);
     }
     return NULL;
 }
@@ -23,10 +26,10 @@ int main(void)
 {
     dec_t a = DEC_INIT(150, 2), b = DEC_INIT(-5, 3), bad = DEC_INIT(1, 19);
     char line[128];
-    snprintf(line, sizeof line, "%s %s %s", dec_str(a), dec_str(b), dec_str(bad));
+    snprintf(line, sizeof line, "%s %s %s", dec_str(a, 0), dec_str(b, 0), dec_str(bad, 0));
     CHECK(strcmp(line, "1.50 -0.005 (invalid)") == 0);
     const char *s[DEC_STR_RING];
-    for (int i = 0; i < DEC_STR_RING; i++) { dec_t x = { i, 0 }; s[i] = dec_str(x); }
+    for (int i = 0; i < DEC_STR_RING; i++) { dec_t x = { i, 0 }; s[i] = dec_str(x, 0); }
     for (int i = 0; i < DEC_STR_RING; i++) { char w[12]; snprintf(w, sizeof w, "%d", i); CHECK(strcmp(s[i], w) == 0); }
     pthread_t th[8];
     for (long i = 0; i < 8; i++) pthread_create(&th[i], NULL, worker, (void *)i);
