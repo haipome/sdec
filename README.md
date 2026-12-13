@@ -1,6 +1,6 @@
 # sdec
 
-Fixed-point decimal on int64, in C. Two files (`sdec.h`, `sdec.c`), libc only. Made for exchanges and ledgers: exact amounts and prices, controlled rounding, a few nanoseconds per operation.
+sdec is a **s**imple **dec**imal: fixed-point on int64, in C. Two files (`sdec.h`, `sdec.c`), libc only. Made for exchanges and ledgers: exact amounts and prices, controlled rounding, a few nanoseconds per operation.
 
 ```c
 dec_t price, amount, quote;

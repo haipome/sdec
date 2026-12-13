@@ -1,4 +1,4 @@
-# sdec: a fixed-point decimal on int64.
+# sdec: simple decimal, fixed-point on int64.
 #   make            libsdec.a
 #   make test       all the tests, under ASan/UBSan; the random test also
 #                   with the plain C path (DEC_PLAIN_C) and under TSan

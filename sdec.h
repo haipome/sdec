@@ -1,5 +1,5 @@
 /*
- * sdec - small fixed-point decimal on int64
+ * sdec - simple decimal: fixed-point on int64
  *
  * value = coef / 10^scale, scale in 0..18.
  *
