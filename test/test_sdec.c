@@ -103,6 +103,12 @@ static void test_cmp(void)
     CHECK(dec_cmp(big, d("0.5")) == 1);
     CHECK(dec_cmp(d("0.5"), big) == -1);
 
+    /* a bad scale: the answer means nothing, but no out-of-bounds read */
+    dec_t bad1 = { 1, 40 }, bad2 = { 1, -3 };
+    int c1 = dec_cmp(bad1, d("1")), c2 = dec_cmp(d("1"), bad2);
+    CHECK(c1 >= -1 && c1 <= 1);
+    CHECK(c2 >= -1 && c2 <= 1);
+
     CHECK(dec_sign(d("-0.1")) == -1);
     CHECK(dec_sign(d("0.00")) == 0);
     CHECK(dec_sign(d("3")) == 1);

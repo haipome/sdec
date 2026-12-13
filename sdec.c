@@ -244,6 +244,10 @@ int dec_cmp_slow(dec_t a, dec_t b)
     if (sa != sb)
         return (sa > sb) - (sa < sb);
 
+    /* a bad scale has no meaningful answer, but must not index past the table */
+    if (!scale_ok(a.scale) || !scale_ok(b.scale))
+        return (a.coef > b.coef) - (a.coef < b.coef);
+
     int64_t scale = a.scale > b.scale ? a.scale : b.scale;
     i128 x = (i128)a.coef * (int64_t)pow10_u64[scale - a.scale];
     i128 y = (i128)b.coef * (int64_t)pow10_u64[scale - b.scale];

@@ -40,7 +40,7 @@ enum {
     DEC_EOVERFLOW   = -1,       /* result does not fit in int64 */
     DEC_EDIVZERO    = -2,
     DEC_EINVAL      = -3,       /* bad argument or bad string */
-    DEC_EPRECISION  = -4,       /* string has more than 18 significant decimals */
+    DEC_EPRECISION  = -4,       /* string has more than 18 decimals (not counting trailing zeros) */
     DEC_ESIZE       = -5,       /* buffer too small */
 };
 
@@ -58,8 +58,11 @@ enum {
 int dec_make(dec_t *r, int64_t coef, int scale);
 
 /*
- * Is scale in 0..18? Every function below expects valid inputs, so call
- * this on any dec_t that was read from a file, a message or shared memory.
+ * Is scale in 0..18? Call this on any dec_t that was read from a file, a
+ * message or shared memory. mul, div, rescale and to_str check the scale
+ * and fail with DEC_EINVAL; add, sub and cmp do not when both scales are
+ * equal (the inline fast path), nor does normalize: with a bad scale their
+ * result means nothing (but they never read out of bounds).
  */
 static inline int dec_valid(dec_t a) { return a.scale >= 0 && a.scale <= DEC_MAX_SCALE; }
 

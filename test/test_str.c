@@ -27,7 +27,7 @@ int main(void)
     CHECK(strcmp(line, "1.50 -0.005 (invalid)") == 0);
     const char *s[DEC_STR_RING];
     for (int i = 0; i < DEC_STR_RING; i++) { dec_t x = { i, 0 }; s[i] = dec_str(x); }
-    for (int i = 0; i < DEC_STR_RING; i++) { char w[4]; snprintf(w, sizeof w, "%d", i); CHECK(strcmp(s[i], w) == 0); }
+    for (int i = 0; i < DEC_STR_RING; i++) { char w[12]; snprintf(w, sizeof w, "%d", i); CHECK(strcmp(s[i], w) == 0); }
     pthread_t th[8];
     for (long i = 0; i < 8; i++) pthread_create(&th[i], NULL, worker, (void *)i);
     for (int i = 0; i < 8; i++) pthread_join(th[i], NULL);
