@@ -47,7 +47,7 @@ int main(void)
         dec_mul(&quote[i], price[i], amount[i], 8, DEC_ROUND_DOWN);
         dec_make(&rate[i], 10 + rand() % 30, 4);        /* 0.0010 .. 0.0039 */
         dec_make(&bal[i], (int64_t)rand() * 1000, 8);
-        dec_to_str(str[i], sizeof(str[i]), quote[i]);
+        dec_to_str(str[i], sizeof(str[i]), quote[i], 0);
     }
 
     dec_t r;
@@ -62,7 +62,7 @@ int main(void)
     BENCH("rescale 8 -> 2, DOWN", { dec_rescale(&r, quote[i], 2, DEC_ROUND_DOWN); acc += r.coef; });
     BENCH("rescale 2 -> 8", { dec_rescale(&r, price[i], 8, DEC_ROUND_DOWN); acc += r.coef; });
     char buf[DEC_STR_SIZE];
-    BENCH("to_str (8 decimals)", { acc += dec_to_str(buf, sizeof(buf), quote[i]); });
-    BENCH("from_str (8 decimals)", { dec_from_str(&r, str[i]); acc += r.coef; });
+    BENCH("to_str (8 decimals)", { acc += dec_to_str(buf, sizeof(buf), quote[i], 0); });
+    BENCH("from_str (8 decimals)", { dec_from_str(&r, str[i], DEC_SCALE_AUTO); acc += r.coef; });
     return 0;
 }

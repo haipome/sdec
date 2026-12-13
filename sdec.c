@@ -386,13 +386,17 @@ dec_t dec_normalize(dec_t a)
  * Up to 19 digits always fit in a uint64, so the overflow check is only
  * made from the 20th digit taken in on.
  */
-int dec_from_strn(dec_t *r, const char *s, size_t len)
+int dec_from_strn(dec_t *r, const char *s, size_t len, int scale)
 {
+    if (scale != DEC_SCALE_AUTO && !scale_ok(scale))
+        return DEC_EINVAL;
+
     const char *p = s, *end = s + len;
     int neg = 0;
     int ndigits = 0;        /* digits seen */
     int taken = 0;          /* digits taken into v */
-    int scale = 0;
+    int nfrac = 0;          /* decimals taken into v */
+    int limit = scale == DEC_SCALE_AUTO ? DEC_MAX_SCALE : scale;
     uint64_t v = 0;
 
     if (p < end && (*p == '-' || *p == '+')) {
@@ -420,13 +424,14 @@ int dec_from_strn(dec_t *r, const char *s, size_t len)
                 break;
             }
             ndigits++;
-            if (scale == DEC_MAX_SCALE) {
-                /* decimals past the 18th are accepted only if they are zeros */
-                if (d != 0)
+            if (nfrac == limit) {
+                /* auto: decimals past the 18th only if they are zeros;
+                 * a given scale: the rest are dropped, toward zero */
+                if (scale == DEC_SCALE_AUTO && d != 0)
                     return DEC_EPRECISION;
                 continue;
             }
-            scale++;
+            nfrac++;
             if (taken >= 19 && v > (UINT64_MAX - d) / 10)
                 return DEC_EOVERFLOW;
             v = v * 10 + d;
@@ -437,6 +442,10 @@ int dec_from_strn(dec_t *r, const char *s, size_t len)
         return DEC_EINVAL;
     if (ndigits == 0)
         return DEC_EINVAL;
+    if (scale == DEC_SCALE_AUTO)
+        scale = nfrac;
+    else if (nfrac < scale && __builtin_mul_overflow(v, pow10_u64[scale - nfrac], &v))
+        return DEC_EOVERFLOW;           /* fewer decimals than asked: pad */
 
     if (neg) {
         if (v > (uint64_t)INT64_MAX + 1)
@@ -451,9 +460,9 @@ int dec_from_strn(dec_t *r, const char *s, size_t len)
     return DEC_OK;
 }
 
-int dec_from_str(dec_t *r, const char *s)
+int dec_from_str(dec_t *r, const char *s, int scale)
 {
-    return dec_from_strn(r, s, strlen(s));
+    return dec_from_strn(r, s, strlen(s), scale);
 }
 
 static const char digits2[200] = {
@@ -507,7 +516,7 @@ static inline char *put_uint(char *p, uint64_t u)
     return p;
 }
 
-int dec_to_str(char *buf, size_t size, dec_t a)
+int dec_to_str(char *buf, size_t size, dec_t a, int trim)
 {
     if (!scale_ok(a.scale))
         return DEC_EINVAL;
@@ -528,6 +537,13 @@ int dec_to_str(char *buf, size_t size, dec_t a)
     }
     if (a.coef < 0)
         *--p = '-';
+    if (trim && a.scale > 0) {
+        /* there is a dot, so the loop stops at it at the latest */
+        while (end[-1] == '0')
+            end--;
+        if (end[-1] == '.')
+            end--;
+    }
 
     size_t n = (size_t)(end - p);
     if (size < n + 1)
@@ -542,18 +558,8 @@ const char *dec_str(dec_t a, int trim)
     static __thread char ring[DEC_STR_RING][DEC_STR_SIZE];
     static __thread unsigned next;
     char *buf = ring[next++ % DEC_STR_RING];
-    int n = dec_to_str(buf, DEC_STR_SIZE, a);
-    if (n < 0)
+    if (dec_to_str(buf, DEC_STR_SIZE, a, trim) < 0)
         return "(invalid)";
-    if (trim && a.scale > 0) {
-        /* there is a dot, so the loop stops at it at the latest */
-        char *p = buf + n;
-        while (p[-1] == '0')
-            p--;
-        if (p[-1] == '.')
-            p--;
-        *p = '\0';
-    }
     return buf;
 }
 

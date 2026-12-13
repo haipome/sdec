@@ -14,10 +14,11 @@ static void *worker(void *arg)
     char want[DEC_STR_SIZE];
     for (int i = 0; i < 200000; i++) {
         dec_t a = { id * 1000003 + i, (int64_t)(i % 19) };
-        dec_to_str(want, sizeof want, a);
+        dec_to_str(want, sizeof want, a, 0);
         if (strcmp(dec_str(a, 0), want) != 0) __atomic_add_fetch(&fails, 1, __ATOMIC_RELAXED);
         a.coef *= (int64_t)(i % 7 == 0 ? 1000 : 1);     /* some with trailing zeros */
-        dec_to_str(want, sizeof want, dec_normalize(a));
+        dec_to_str(want, sizeof want, dec_normalize(a), 0);
+        { char tw[DEC_STR_SIZE]; dec_to_str(tw, sizeof tw, a, 1); if (strcmp(tw, want) != 0) __atomic_add_fetch(&fails, 1, __ATOMIC_RELAXED); }
         if (strcmp(dec_str(a, 1), want) != 0) __atomic_add_fetch(&fails, 1, __ATOMIC_RELAXED);
     }
     return NULL;

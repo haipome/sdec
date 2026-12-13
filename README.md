@@ -4,8 +4,8 @@ sdec is a **s**imple **dec**imal: fixed-point on int64, in C. Two files (`sdec.h
 
 ```c
 dec_t price, amount, quote;
-dec_from_str(&price, "50000.12");
-dec_from_str(&amount, "1.234567");
+dec_from_str(&price, "50000.12", 2);
+dec_from_str(&amount, "1.234567", 6);
 dec_mul(&quote, price, amount, 8, DEC_ROUND_DOWN);     /* 61728.49814804 */
 printf("quote %s\n", dec_str(quote, 0));
 ```
@@ -52,9 +52,9 @@ int dec_sign(dec_t a);
 int dec_is_zero(dec_t a);
 dec_t dec_normalize(dec_t a);                       /* 1.500 -> 1.5 */
 
-int dec_from_str(dec_t *r, const char *s);
-int dec_from_strn(dec_t *r, const char *s, size_t len);
-int dec_to_str(char *buf, size_t size, dec_t a);    /* DEC_STR_SIZE (24) fits any value */
+int dec_from_str(dec_t *r, const char *s, int scale);     /* scale or DEC_SCALE_AUTO */
+int dec_from_strn(dec_t *r, const char *s, size_t len, int scale);
+int dec_to_str(char *buf, size_t size, dec_t a, int trim);  /* DEC_STR_SIZE (24) fits any value */
 const char *dec_str(dec_t a, int trim);             /* for logs, see below */
 const char *dec_strerror(int err);
 ```
@@ -63,9 +63,11 @@ const char *dec_strerror(int err);
 
 **Validation.** Check a `dec_t` read from a file, the network or shared memory with `dec_valid()`. `dec_mul`, `dec_div`, `dec_rescale` and `dec_to_str` return `DEC_EINVAL` on a bad scale; the same-scale inline `dec_add`/`dec_sub`/`dec_cmp` and `dec_normalize` do not check it (their result is then meaningless, but memory safe).
 
-**Strings.** Format `[+-]digits[.digits]`, no exponent, no spaces; `.5` and `5.` are accepted. Too large for int64: `DEC_EOVERFLOW`. More than 18 decimals (trailing zeros not counted): `DEC_EPRECISION`. `dec_to_str` always writes exactly `scale` decimals.
+**Strings.** Format `[+-]digits[.digits]`, no exponent, no spaces; `.5` and `5.` are accepted. Too large for int64: `DEC_EOVERFLOW`.
+With `scale` 0..18 the result has that scale: extra decimals are dropped (toward zero), missing ones are zeros, so `"1.239"` → `1.23` and `"1.5"` → `1.50` with scale 2. With `DEC_SCALE_AUTO` the scale is the number of decimals written (`"1.50"` → `{150, 2}`), and more than 18 decimals (trailing zeros not counted) is `DEC_EPRECISION`.
+`dec_to_str` and `dec_str` write exactly `scale` decimals when `trim` is 0 (`"1.5000"`), so `dec_from_str(s, DEC_SCALE_AUTO)` reads it back unchanged; with `trim` set they drop trailing zeros and a bare dot (`"1.5000"` → `"1.5"`, `"2.00"` → `"2"`).
 
-**`dec_str`** writes exactly `scale` decimals when `trim` is 0 (`"1.5000"`), like `dec_to_str`; with `trim` set it drops trailing zeros and a bare dot (`"1.5000"` → `"1.5"`, `"2.00"` → `"2"`). It returns a thread-local buffer from a ring of `DEC_STR_RING` (8), so up to 8 calls can be arguments of one `printf`. Copy the string if it must last longer. A bad scale gives `"(invalid)"`.
+**`dec_str`** returns a thread-local buffer from a ring of `DEC_STR_RING` (8), so up to 8 calls can be arguments of one `printf`. Copy the string if it must last longer. A bad scale gives `"(invalid)"`.
 
 ## Rounding
 
@@ -86,7 +88,7 @@ Typical exchange use: freeze funds for an order rounding `UP`, so the frozen amo
 | `DEC_EOVERFLOW` | -1 | result does not fit in int64 |
 | `DEC_EDIVZERO` | -2 | division by zero |
 | `DEC_EINVAL` | -3 | bad scale, rounding mode or string |
-| `DEC_EPRECISION` | -4 | string has more than 18 decimals |
+| `DEC_EPRECISION` | -4 | string has more than 18 decimals (`DEC_SCALE_AUTO`) |
 | `DEC_ESIZE` | -5 | buffer too small |
 
 ## Build and test

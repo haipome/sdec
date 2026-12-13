@@ -23,7 +23,7 @@ static int fails;
 static int is(dec_t r, const char *s)
 {
     char buf[DEC_STR_SIZE];
-    if (dec_to_str(buf, sizeof(buf), r) < 0)
+    if (dec_to_str(buf, sizeof(buf), r, 0) < 0)
         return 0;
     return strcmp(buf, s) == 0;
 }
@@ -31,7 +31,7 @@ static int is(dec_t r, const char *s)
 static dec_t d(const char *s)
 {
     dec_t r = { 0, 0 };
-    if (dec_from_str(&r, s) != DEC_OK)
+    if (dec_from_str(&r, s, DEC_SCALE_AUTO) != DEC_OK)
         fprintf(stderr, "bad test value %s\n", s);
     return r;
 }
@@ -233,72 +233,112 @@ static void test_normalize(void)
 static void test_from_str(void)
 {
     dec_t r;
-    CHECK(dec_from_str(&r, "1.50") == DEC_OK);
+    CHECK(dec_from_str(&r, "1.50", DEC_SCALE_AUTO) == DEC_OK);
     CHECK(r.coef == 150);
     CHECK(r.scale == 2);
-    CHECK(dec_from_str(&r, "-0.005") == DEC_OK);
+    CHECK(dec_from_str(&r, "-0.005", DEC_SCALE_AUTO) == DEC_OK);
     CHECK(r.coef == -5);
     CHECK(r.scale == 3);
-    CHECK(dec_from_str(&r, "+3") == DEC_OK);
+    CHECK(dec_from_str(&r, "+3", DEC_SCALE_AUTO) == DEC_OK);
     CHECK(is(r, "3"));
-    CHECK(dec_from_str(&r, ".5") == DEC_OK);
+    CHECK(dec_from_str(&r, ".5", DEC_SCALE_AUTO) == DEC_OK);
     CHECK(is(r, "0.5"));
-    CHECK(dec_from_str(&r, "5.") == DEC_OK);
+    CHECK(dec_from_str(&r, "5.", DEC_SCALE_AUTO) == DEC_OK);
     CHECK(is(r, "5"));
-    CHECK(dec_from_str(&r, "00001.10") == DEC_OK);
+    CHECK(dec_from_str(&r, "00001.10", DEC_SCALE_AUTO) == DEC_OK);
     CHECK(is(r, "1.10"));
-    CHECK(dec_from_str(&r, "9223372036854775807") == DEC_OK);
-    CHECK(dec_from_str(&r, "-9223372036854775808") == DEC_OK);
-    CHECK(dec_from_str(&r, "-9.223372036854775808") == DEC_OK);
+    CHECK(dec_from_str(&r, "9223372036854775807", DEC_SCALE_AUTO) == DEC_OK);
+    CHECK(dec_from_str(&r, "-9223372036854775808", DEC_SCALE_AUTO) == DEC_OK);
+    CHECK(dec_from_str(&r, "-9.223372036854775808", DEC_SCALE_AUTO) == DEC_OK);
     CHECK(r.coef == INT64_MIN);
 
     /* a length, not a NUL */
-    CHECK(dec_from_strn(&r, "12.345xyz", 6) == DEC_OK);
+    CHECK(dec_from_strn(&r, "12.345xyz", 6, DEC_SCALE_AUTO) == DEC_OK);
     CHECK(is(r, "12.345"));
-    CHECK(dec_from_strn(&r, "12.345xyz", 5) == DEC_OK);
+    CHECK(dec_from_strn(&r, "12.345xyz", 5, DEC_SCALE_AUTO) == DEC_OK);
     CHECK(is(r, "12.34"));
 
     /* errors */
     r = untouched;
-    CHECK(dec_from_str(&r, "") == DEC_EINVAL);
-    CHECK(dec_from_str(&r, "-") == DEC_EINVAL);
-    CHECK(dec_from_str(&r, ".") == DEC_EINVAL);
-    CHECK(dec_from_str(&r, "1..2") == DEC_EINVAL);
-    CHECK(dec_from_str(&r, "1e5") == DEC_EINVAL);
-    CHECK(dec_from_str(&r, " 1") == DEC_EINVAL);
-    CHECK(dec_from_str(&r, "abc") == DEC_EINVAL);
-    CHECK(dec_from_str(&r, "9223372036854775808") == DEC_EOVERFLOW);
-    CHECK(dec_from_str(&r, "0.1234567890123456789") == DEC_EPRECISION);
+    CHECK(dec_from_str(&r, "", DEC_SCALE_AUTO) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, "-", DEC_SCALE_AUTO) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, ".", DEC_SCALE_AUTO) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, "1..2", DEC_SCALE_AUTO) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, "1e5", DEC_SCALE_AUTO) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, " 1", DEC_SCALE_AUTO) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, "abc", DEC_SCALE_AUTO) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, "9223372036854775808", DEC_SCALE_AUTO) == DEC_EOVERFLOW);
+    CHECK(dec_from_str(&r, "0.1234567890123456789", DEC_SCALE_AUTO) == DEC_EPRECISION);
+    CHECK(dec_from_str(&r, "1", 19) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, "1", -2) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, "1.23x", 1) == DEC_EINVAL);     /* dropped decimals are still checked */
+    CHECK(dec_from_str(&r, "1.2.3", 1) == DEC_EINVAL);
+    CHECK(dec_from_str(&r, "9223372036854775807", 1) == DEC_EOVERFLOW);    /* by the padding */
+    CHECK(dec_from_str(&r, "922337203685477580.8", 0) == DEC_OK);
+    r = untouched;
+    CHECK(dec_from_str(&r, "-9.223372036854775809", 18) == DEC_EOVERFLOW);
     CHECK(is_untouched(r));
+
+    /* a given scale: extra decimals dropped toward zero, missing ones padded */
+    CHECK(dec_from_str(&r, "1.239", 2) == DEC_OK);
+    CHECK(r.coef == 123 && r.scale == 2);
+    CHECK(dec_from_str(&r, "-1.239", 2) == DEC_OK);
+    CHECK(is(r, "-1.23"));
+    CHECK(dec_from_str(&r, "1.5", 4) == DEC_OK);
+    CHECK(r.coef == 15000 && r.scale == 4);
+    CHECK(dec_from_str(&r, "7", 2) == DEC_OK);
+    CHECK(is(r, "7.00"));
+    CHECK(dec_from_str(&r, "-0.009", 2) == DEC_OK);
+    CHECK(r.coef == 0 && r.scale == 2);
+    CHECK(dec_from_str(&r, "0.12345678901234567891234", 18) == DEC_OK);    /* no DEC_EPRECISION */
+    CHECK(is(r, "0.123456789012345678"));
+    CHECK(dec_from_str(&r, "12.99", 0) == DEC_OK);
+    CHECK(is(r, "12"));
+    CHECK(dec_from_str(&r, ".5", 0) == DEC_OK);
+    CHECK(is(r, "0"));
+    CHECK(dec_from_strn(&r, "3.14159", 4, 3) == DEC_OK);       /* "3.14" */
+    CHECK(is(r, "3.140"));
+    CHECK(dec_from_str(&r, "-9.2233720368547758089", 18) == DEC_OK);
+    CHECK(r.coef == INT64_MIN);
 }
 
 static void test_to_str(void)
 {
     char buf[DEC_STR_SIZE];
-    CHECK(dec_to_str(buf, sizeof(buf), d("1.50")) == 4);
+    CHECK(dec_to_str(buf, sizeof(buf), d("1.50"), 0) == 4);
     CHECK(strcmp(buf, "1.50") == 0);
-    CHECK(dec_to_str(buf, sizeof(buf), d("-0.005")) == 6);
+    CHECK(dec_to_str(buf, sizeof(buf), d("-0.005"), 0) == 6);
     CHECK(strcmp(buf, "-0.005") == 0);
 
     /* the longest: INT64_MIN with 1 to 18 decimals fills DEC_STR_SIZE */
     dec_t min = { INT64_MIN, 18 };
-    CHECK(dec_to_str(buf, sizeof(buf), min) == 21);
+    CHECK(dec_to_str(buf, sizeof(buf), min, 0) == 21);
     CHECK(strcmp(buf, "-9.223372036854775808") == 0);
     dec_t min1 = { INT64_MIN, 1 };
-    CHECK(dec_to_str(buf, sizeof(buf), min1) == 21);
+    CHECK(dec_to_str(buf, sizeof(buf), min1, 0) == 21);
     CHECK(strcmp(buf, "-922337203685477580.8") == 0);
 
     /* a buffer of exactly the length and the NUL is enough */
     char small[5];
-    CHECK(dec_to_str(small, sizeof(small), d("1.50")) == 4);
-    CHECK(dec_to_str(small, 4, d("1.50")) == DEC_ESIZE);
+    CHECK(dec_to_str(small, sizeof(small), d("1.50"), 0) == 4);
+    CHECK(dec_to_str(small, 4, d("1.50"), 0) == DEC_ESIZE);
+
+    /* trim: trailing zeros and a bare dot dropped; the size needed is the trimmed one */
+    CHECK(dec_to_str(buf, sizeof(buf), d("1.5000"), 1) == 3);
+    CHECK(strcmp(buf, "1.5") == 0);
+    CHECK(dec_to_str(buf, sizeof(buf), d("-2.00"), 1) == 2);
+    CHECK(strcmp(buf, "-2") == 0);
+    CHECK(dec_to_str(buf, sizeof(buf), d("100"), 1) == 3);
+    CHECK(strcmp(buf, "100") == 0);
+    CHECK(dec_to_str(small, 4, d("1.50"), 1) == 3);
+    CHECK(strcmp(small, "1.5") == 0);
 
     /* every value comes back from its string, scale included */
     dec_t values[] = { { 0, 0 }, { 0, 5 }, { -1, 18 }, { INT64_MAX, 3 }, { 120, 1 } };
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
         dec_t back;
-        CHECK(dec_to_str(buf, sizeof(buf), values[i]) > 0);
-        CHECK(dec_from_str(&back, buf) == DEC_OK);
+        CHECK(dec_to_str(buf, sizeof(buf), values[i], 0) > 0);
+        CHECK(dec_from_str(&back, buf, DEC_SCALE_AUTO) == DEC_OK);
         CHECK(back.coef == values[i].coef);
         CHECK(back.scale == values[i].scale);
     }

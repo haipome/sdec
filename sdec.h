@@ -40,7 +40,7 @@ enum {
     DEC_EOVERFLOW   = -1,       /* result does not fit in int64 */
     DEC_EDIVZERO    = -2,
     DEC_EINVAL      = -3,       /* bad argument or bad string */
-    DEC_EPRECISION  = -4,       /* string has more than 18 decimals (not counting trailing zeros) */
+    DEC_EPRECISION  = -4,       /* string has more than 18 decimals, with DEC_SCALE_AUTO */
     DEC_ESIZE       = -5,       /* buffer too small */
 };
 
@@ -87,23 +87,30 @@ dec_t dec_normalize(dec_t a);
 
 /*
  * String form: [+-]digits[.digits], no exponent, no spaces.
- * The scale is the number of decimals written: "1.50" -> {150, 2}.
- * dec_to_str always writes exactly `scale` decimals, so
- * dec_from_str(dec_to_str(x)) gives back the same coef and scale.
+ *
+ * from_str with scale 0..18: the result has that scale; decimals past it
+ * are dropped (toward zero), missing ones are zeros:
+ * "1.239" -> {123, 2}, "1.5" -> {150, 2}.
+ * With DEC_SCALE_AUTO the scale is the number of decimals written:
+ * "1.50" -> {150, 2}; more than 18 (not counting trailing zeros) is
+ * DEC_EPRECISION.
+ *
  * dec_to_str returns the string length (without NUL).
- */
-int dec_from_str(dec_t *r, const char *s);
-int dec_from_strn(dec_t *r, const char *s, size_t len);
-int dec_to_str(char *buf, size_t size, dec_t a);
-
-/*
- * The string form of a, for logs and messages:
- *
- *     log_info("price %s amount %s", dec_str(price, 0), dec_str(amount, 1));
- *
- * trim == 0: as dec_to_str writes it, exactly `scale` decimals ("1.5000").
+ * trim == 0: exactly `scale` decimals ("1.5000"), so dec_from_str with
+ * DEC_SCALE_AUTO gives back the same coef and scale.
  * trim != 0: trailing zeros dropped, and the dot if nothing is left after
  * it ("1.5000" -> "1.5", "2.00" -> "2"); the same as dec_normalize first.
+ */
+#define DEC_SCALE_AUTO  (-1)
+int dec_from_str(dec_t *r, const char *s, int scale);
+int dec_from_strn(dec_t *r, const char *s, size_t len, int scale);
+int dec_to_str(char *buf, size_t size, dec_t a, int trim);
+
+/*
+ * The string form of a, as dec_to_str writes it with the same trim, for
+ * logs and messages:
+ *
+ *     log_info("price %s amount %s", dec_str(price, 0), dec_str(amount, 1));
  *
  * Thread safe: the text is in buffers of the calling thread, DEC_STR_RING
  * of them used in turn, so that as many calls can be the arguments of one
