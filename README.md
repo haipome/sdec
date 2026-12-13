@@ -109,26 +109,53 @@ make bench
 
 ## Performance
 
-Intel Xeon 2.30GHz (cloud VM), GCC -O2, per operation:
+`make bench` and `make bench-mpdec` (needs libmpdec) run the same operations on the same data. Intel Xeon 2.10GHz cloud VM, GCC 13 -O2, mpdecimal 4.0.1; best of 5 runs, ns per operation:
 
-| operation | time |
-|---|---|
-| add, same scale | 1.0 ns |
-| cmp, same scale | 1.0 ns |
-| add, scales 2 and 6 | 2.2 ns |
-| mul price(2) × amount(6) → 8, exact | 2.9 ns |
-| mul quote(8) × rate(4) → 8, UP | 4.6 ns |
-| div quote(8) / amount(6) → 2 | 4.4 ns |
-| div quote(8) / amount(6) → 8 | 7.2 ns |
-| rescale 8 → 2 | 2.9 ns |
-| to_str (8 decimals) | 12.9 ns |
-| from_str (8 decimals) | 18.1 ns |
+| operation | sdec | mpdecimal | × |
+|---|---|---|---|
+| add, same scale | 1.3 | 15.5 | 12 |
+| cmp, same scale | 1.4 | 4.3 | 3 |
+| add, scales 2 and 6 | 3.1 | 25.2 | 8 |
+| mul price(2) × amount(6) → 8, exact | 3.9 | 14.6 | 4 |
+| mul quote(8) × rate(4) → 8, UP | 6.0 | 45.5 | 8 |
+| mul price(2) × amount(6) → 4, HALF_EVEN | 6.1 | 44.2 | 7 |
+| div quote(8) / amount(6) → 2, DOWN | 5.7 | 108.4 | 19 |
+| div quote(8) / amount(6) → 8, DOWN | 9.7 | 110.5 | 11 |
+| rescale 8 → 2, DOWN | 3.8 | 19.4 | 5 |
+| rescale 2 → 8 | 2.5 | 13.6 | 5 |
+| to_str (8 decimals) | 17.6 | 45.0 | 3 |
+| from_str (8 decimals) | 28.7 | 78.0 | 3 |
 
-## Why not double or arbitrary precision
+The mpdecimal values are allocated once and reused, so most of its loops do not allocate; a new `mpd_t` for each result (`mpd_qnew`/`mpd_del`) adds about 20 ns. Its rounding to a scale is a `mpd_qrescale` after the operation, as `quantize()` in Python. The two give the same results.
 
-- **double** cannot hold 0.1 exactly; errors pile up in sums and reconciliation.
-- **GMP, mpdecimal and the like** are exact but allocate, are much slower, and their values cannot be stored or sent as is.
-- **sdec**: the precision of an amount or price is fixed by the business anyway (a few decimals per asset). int64 with 0..18 decimals is enough, and buys a value type and nanosecond speed.
+## sdec or mpdecimal
+
+[mpdecimal](https://www.bytereef.org/mpdecimal/) (libmpdec) is the C library behind Python's `decimal`: arbitrary precision, the full General Decimal Arithmetic specification.
+
+| | sdec | mpdecimal |
+|---|---|---|
+| value | 16 bytes, inline, no pointer | 48-byte `mpd_t` + coefficient on the heap (16 bytes up to 38 digits) |
+| copy, store, send | `memcpy`, as is | through its API or a string |
+| allocation | never | on create and when a result grows (static storage possible) |
+| digits | up to 18–19 (\|coef\| < 9.22 × 10^18) | up to 999,999,999,999,999,999 (set by the context) |
+| decimals / exponent | scale 0..18 | exponent ±999,999,999,999,999,999 |
+| special values | none | NaN, ±Infinity, -0 |
+| operations | add, sub, mul, div, rescale, cmp | also sqrt, exp, ln, log10, pow, fma, ... |
+| rounding modes | 4 | 8 |
+| errors | return codes | status flags, signals, traps |
+| code | ~800 lines | ~20,000 lines |
+| license | MIT | BSD-2-Clause |
+
+**sdec fits** where every amount has a precision fixed in advance and the values stay within int64: exchange matching and settlement, balances and ledgers, order books, risk checks; hot paths where nanoseconds matter; values kept in structs, shared memory or messages as is.
+
+**mpdecimal fits** where sdec does not:
+
+- values that do not fit: more than about 18 significant digits, or a large value with many decimals (at scale 18 the limit is 9.22);
+- intermediate results with a wide range, such as compound interest, or exp, ln, pow, sqrt;
+- precision or scale that varies at run time, or general decimal input of any size;
+- the semantics of IEEE 754 decimal or of Python's `decimal`, including NaN and infinities.
+
+**double** fits neither: it cannot hold 0.1 exactly, and the errors pile up in sums and reconciliation.
 
 ## License
 

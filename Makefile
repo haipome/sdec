@@ -3,6 +3,7 @@
 #   make test       all the tests, under ASan/UBSan; the random test also
 #                   with the plain C path (DEC_PLAIN_C) and under TSan
 #   make bench      timings
+#   make bench-mpdec  the same timings with mpdecimal (needs libmpdec)
 #   make clean
 CC      ?= cc
 CFLAGS  ?= -O2
@@ -11,7 +12,7 @@ SAN     := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
 
 TESTS   := test/test_sdec test/test_ref test/test_ref_plain test/test_str test/test_str_tsan
 
-.PHONY: all test bench clean
+.PHONY: all test bench bench-mpdec clean
 
 all: libsdec.a
 
@@ -50,5 +51,11 @@ bench: test/bench
 test/bench: test/bench.c sdec.c sdec.h
 	$(CC) $(WARN) -O2 -I. sdec.c test/bench.c -o $@
 
+bench-mpdec: test/bench_mpdec
+	./test/bench_mpdec
+
+test/bench_mpdec: test/bench_mpdec.c sdec.c sdec.h
+	$(CC) $(WARN) -O2 -I. sdec.c test/bench_mpdec.c -lmpdec -lm -o $@
+
 clean:
-	rm -f sdec.o libsdec.a $(TESTS) test/bench
+	rm -f sdec.o libsdec.a $(TESTS) test/bench test/bench_mpdec

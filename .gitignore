@@ -6,3 +6,4 @@ test/test_ref_plain
 test/test_str
 test/test_str_tsan
 test/bench
+test/bench_mpdec
