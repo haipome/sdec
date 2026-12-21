@@ -315,6 +315,28 @@ static void test_str(void)
     CHECK(dec128_from_str_auto(&r, "1.5x") == DEC_EINVAL);
     CHECK(is_untouched(r));
 
+    /* exponents */
+    CHECK(dec128_from_str(&r, "1.234567123456789012345678e6", 18, DEC_ROUND_DOWN) == DEC_OK);
+    CHECK(is(r, "1234567.123456789012345678"));
+    CHECK(dec128_from_str(&r, "1.70141183460469231731687303715884105727E38", 0, DEC_ROUND_DOWN) == DEC_OK);
+    CHECK(r.coef == I128_MAX);
+    CHECK(dec128_from_str(&r, "-1e-38", 38, DEC_ROUND_DOWN) == DEC_OK);
+    CHECK(r.coef == -1 && r.scale == 38);
+    CHECK(dec128_from_str(&r, "1.5e-39", 38, DEC_ROUND_HALF_EVEN) == 1);
+    CHECK(is(r, "0.00000000000000000000000000000000000000"));
+    CHECK(dec128_from_str(&r, "9e-40", 38, DEC_ROUND_HALF_UP) == 1);      /* a zero is dropped first */
+    CHECK(is(r, "0.00000000000000000000000000000000000000"));
+    CHECK(dec128_from_str(&r, "2.5e-38", 38, DEC_ROUND_HALF_EVEN) == 1);
+    CHECK(is(r, "0.00000000000000000000000000000000000002"));
+    CHECK(dec128_from_str_auto(&r, "1.50e-30") == DEC_OK);
+    CHECK(r.coef == 150 && r.scale == 32);
+    r = untouched;
+    CHECK(dec128_from_str(&r, "1.7014118346046923173168730371588410573e38", 0, DEC_ROUND_DOWN) == DEC_EOVERFLOW);
+    CHECK(dec128_from_str(&r, "1e39", 0, DEC_ROUND_DOWN) == DEC_EOVERFLOW);
+    CHECK(dec128_from_str(&r, "1e", 0, DEC_ROUND_DOWN) == DEC_EINVAL);
+    CHECK(dec128_from_str_auto(&r, "1e-39") == DEC_EPRECISION);
+    CHECK(is_untouched(r));
+
     /* dec128_str */
     char line[160];
     snprintf(line, sizeof(line), "%s %s %s", dec128_str(d("1.50"), false), dec128_str(d("1.50"), true),
@@ -365,6 +387,16 @@ static void test_like_dec(void)
         differ += strcmp(s1, s2) != 0;
         differ += !same(dec_from_str(&r, s1, sc, rm), r, dec128_from_str(&R, s1, sc, rm), R);
         differ += !same(dec_from_str_auto(&r, s1), r, dec128_from_str_auto(&R, s1), R);
+
+        /* and with an exponent */
+        size_t l = strlen(s1);
+        snprintf(s1 + l, sizeof(s1) - l, "%s%d", rnd() & 1 ? "e" : "E", (int)(rnd() % 61) - 30);
+        differ += !same(dec_from_str(&r, s1, sc, rm), r, dec128_from_str(&R, s1, sc, rm), R);
+        if (!same(dec_from_str_auto(&r, s1), r, dec128_from_str_auto(&R, s1), R)) {
+            /* dec_t stops at 18 decimals where dec128_t takes up to 38 */
+            int e64 = dec_from_str_auto(&r, s1);
+            differ += !(e64 == DEC_EPRECISION || (e64 == DEC_OK && R.scale > r.scale && dec128_cmp(R, dec128_from_dec(r)) == 0));
+        }
     }
     CHECK(differ == 0);
 }

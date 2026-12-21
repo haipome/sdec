@@ -87,7 +87,9 @@ static inline int dec_is_zero(dec_t a) { return a.coef == 0; }
 dec_t dec_normalize(dec_t a);
 
 /*
- * Read a string: [+-]digits[.digits], no exponent, no spaces.
+ * Read a string: [+-]digits[.digits][e[+-]digits], no spaces. The exponent
+ * (e or E) is for input from other systems ("1e-7" from JavaScript); the
+ * value is kept in fixed point as any other, and written without it.
  *
  * The result has the scale given (0..18): missing decimals are zeros,
  * decimals past it are rounded off with `round`, usually DEC_ROUND_DOWN:
@@ -107,9 +109,10 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round);
 /*
  * Read a string whose scale is not known in advance, exactly: the scale
  * is the number of decimals written, "1.50" -> {150, 2}, so the output of
- * dec_to_str(.., false) reads back unchanged. Never rounds: trailing zeros
- * are dropped only as far as needed to fit ("1.0000000000000000000000" ->
- * scale 18, "50000.1200000000000000" -> scale 14). DEC_EPRECISION for a
+ * dec_to_str(.., false) reads back unchanged; with an exponent, less the
+ * exponent: "1.50e1" -> {150, 1}, "1e-7" -> {1, 7}. Never rounds: trailing
+ * zeros are dropped only as far as needed to fit ("1.0000000000000000000000"
+ * -> scale 18, "50000.1200000000000000" -> scale 14). DEC_EPRECISION for a
  * nonzero decimal past the 18th, DEC_EOVERFLOW if too large.
  */
 int dec_from_str_auto(dec_t *r, const char *s);

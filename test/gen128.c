@@ -135,7 +135,16 @@ int main(int argc, char **argv)
                 a.scale = rnd() % 39;
             dec128_to_str(t, sizeof(t), a, rnd() & 1);
             size_t len = strlen(t);
-            switch (rnd() % 5) {
+            switch (rnd() % 7) {
+            case 5: case 6: {   /* an exponent, often near the digits */
+                long ex = rnd() % 8 ? (long)(rnd() % 101) - 50 : (long)(rnd() % 600) - 300;
+                if (len < 60)
+                    len += (size_t)sprintf(t + len, "%s%s%0*ld", rnd() % 4 ? "e" : "E",
+                                           ex >= 0 && rnd() % 3 == 0 ? "+" : "", (int)(rnd() % 3) + 1, ex);
+                if (rnd() % 8 == 0)
+                    t[rnd() % len] = "0123456789.+-eE"[rnd() % 15];
+                break;
+            }
             case 1:
                 t[rnd() % (len + 1)] = "0123456789.+-x \0e"[rnd() % 17];
                 len = strlen(t);

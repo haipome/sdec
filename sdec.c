@@ -5,6 +5,15 @@
 typedef __int128 i128;
 typedef unsigned __int128 u128;
 
+/* strings with an exponent, for both types: defined with dec128_t below */
+static int parse_exp(const char *s, size_t len, int scale, int round, int *neg, u128 *mag);
+static void count_decimals(const char *s, size_t len, int64_t *w, int64_t *k);
+
+static inline int has_exp(const char *s, size_t len)
+{
+    return memchr(s, 'e', len) != NULL || memchr(s, 'E', len) != NULL;
+}
+
 /* 10^0 .. 10^19: 10^19 still fits in uint64 */
 static const uint64_t pow10_u64[20] = {
     1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL, 100000ULL, 1000000ULL, 10000000ULL,
@@ -383,8 +392,29 @@ dec_t dec_normalize(dec_t a)
 }
 
 /*
+ * The string failed as plain digits: if it has an exponent, read it again
+ * as such, else fail with err.
+ */
+static int dec_from_exp(dec_t *r, const char *s, size_t len, int scale, int round, int err)
+{
+    if (!has_exp(s, len))
+        return err;
+    int neg;
+    u128 v;
+    int rc = parse_exp(s, len, scale, round, &neg, &v);
+    if (rc < 0)
+        return rc;
+    if (v > (u128)INT64_MAX + (u128)neg)
+        return DEC_EOVERFLOW;
+    r->coef = neg ? (int64_t)(0 - (uint64_t)v) : (int64_t)v;
+    r->scale = scale;
+    return rc;
+}
+
+/*
  * Up to 19 digits always fit in a uint64, so the overflow check is only
- * made from the 20th digit taken in on. Of the decimals past `scale`, the
+ * made from the 20th digit taken in on. A string with an exponent fails
+ * here, and is read by parse_exp instead. Of the decimals past `scale`, the
  * first one and whether any other is nonzero are enough to round.
  * Returns 1 if a nonzero decimal was dropped, 0 if the value is exact.
  */
@@ -414,7 +444,7 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
             break;
         ndigits++;
         if (taken >= 19 && v > (UINT64_MAX - d) / 10)
-            return DEC_EOVERFLOW;
+            return dec_from_exp(r, s, len, scale, round, DEC_EOVERFLOW);
         v = v * 10 + d;
         taken++;
     }
@@ -424,7 +454,7 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
             unsigned d = (unsigned)(unsigned char)*p - '0';
             if (d > 9) {
                 if (*p == '.')
-                    return DEC_EINVAL;      /* a second dot */
+                    return dec_from_exp(r, s, len, scale, round, DEC_EINVAL);   /* a second dot */
                 break;
             }
             ndigits++;
@@ -437,15 +467,13 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
             }
             nfrac++;
             if (taken >= 19 && v > (UINT64_MAX - d) / 10)
-                return DEC_EOVERFLOW;
+                return dec_from_exp(r, s, len, scale, round, DEC_EOVERFLOW);
             v = v * 10 + d;
             taken++;
         }
     }
-    if (p != end)
-        return DEC_EINVAL;
-    if (ndigits == 0)
-        return DEC_EINVAL;
+    if (p != end || ndigits == 0)
+        return dec_from_exp(r, s, len, scale, round, DEC_EINVAL);
 
     if (nfrac < scale) {
         /* fewer decimals than asked: pad with zeros */
@@ -483,22 +511,15 @@ int dec_from_str(dec_t *r, const char *s, int scale, int round)
 }
 
 /*
- * Count the decimals written (w) and up to the last nonzero one (k), read
- * at scale k, which is exact, then widen the scale toward w while it fits.
- * The count is loose; dec_from_strn checks the string.
+ * Count the decimals written (w) and up to the last nonzero one (k), the
+ * exponent applied, read at scale k, which is exact, then widen the scale
+ * toward w while it fits. The count is loose; dec_from_strn checks the
+ * string.
  */
 int dec_from_strn_auto(dec_t *r, const char *s, size_t len)
 {
-    const char *end = s + len;
-    const char *p = memchr(s, '.', len);
-    size_t w = 0, k = 0;
-    if (p) {
-        for (p++; p < end && (unsigned)(unsigned char)*p - '0' <= 9; p++) {
-            w++;
-            if (*p != '0')
-                k = w;
-        }
-    }
+    int64_t w, k;
+    count_decimals(s, len, &w, &k);
 
     dec_t x;
     int rc;
@@ -1072,11 +1093,152 @@ dec128_t dec128_normalize(dec128_t a)
     return a;
 }
 
+static inline int isdigit_(char c)
+{
+    return (unsigned)(unsigned char)c - '0' <= 9;
+}
+
+/* an exponent of a million or more reads as a million: the same result */
+#define EXP_CAP 1000000
+
+/*
+ * A string with an exponent, [+-]digits[.digits]e[+-]digits (e or E): it
+ * is checked whole first, then digit i of the n written, of weight
+ * 10^(nint - 1 - i + exp), is taken in while that is at least 10^-scale,
+ * and the rest is rounded off. The magnitude goes into *mag, if it fits in
+ * 128 bits (else DEC_EOVERFLOW), the sign into *neg; returns 1 if a
+ * nonzero digit was rounded off, 0 if exact. For both types: the caller
+ * checks the range.
+ */
+static int parse_exp(const char *s, size_t len, int scale, int round, int *neg, u128 *mag)
+{
+    const char *p = s, *end = s + len;
+    *neg = 0;
+    if (p < end && (*p == '-' || *p == '+')) {
+        *neg = *p == '-';
+        p++;
+    }
+    const char *ip = p, *fp = p;
+    while (p < end && isdigit_(*p))
+        p++;
+    int64_t nint = p - ip, nfrac = 0;
+    if (p < end && *p == '.') {
+        fp = ++p;
+        while (p < end && isdigit_(*p))
+            p++;
+        nfrac = p - fp;
+    }
+    if (nint + nfrac == 0 || p == end || (*p != 'e' && *p != 'E'))
+        return DEC_EINVAL;
+    p++;
+    int eneg = 0;
+    if (p < end && (*p == '-' || *p == '+')) {
+        eneg = *p == '-';
+        p++;
+    }
+    const char *ep = p;
+    int64_t exp = 0;
+    for (; p < end && isdigit_(*p); p++)
+        if (exp < EXP_CAP)
+            exp = exp * 10 + (*p - '0');
+    if (p == ep || p != end)
+        return DEC_EINVAL;
+    if (eneg)
+        exp = -exp;
+
+    int64_t n = nint + nfrac, t = nint + scale + exp;   /* digits taken: those before t */
+    int first = t < 0 ? 0 : -1;                         /* t < 0: zeros are dropped first */
+    int sticky = 0;
+    u128 v = 0;
+    for (int64_t i = 0; i < n; i++) {
+        unsigned d = (unsigned)((i < nint ? ip[i] : fp[i - nint]) - '0');
+        if (i < t) {
+            if (__builtin_mul_overflow(v, (u128)10, &v) || __builtin_add_overflow(v, (u128)d, &v))
+                return DEC_EOVERFLOW;
+        } else if (first < 0) {
+            first = (int)d;
+        } else {
+            sticky |= d != 0;
+        }
+    }
+
+    int inexact = 0;
+    if (t > n) {
+        if (v != 0 && (t - n > 38 || __builtin_mul_overflow(v, pow10_128[t - n], &v)))
+            return DEC_EOVERFLOW;
+    } else if (first > 0 || sticky) {
+        inexact = 1;
+        int up;
+        switch (round) {
+        case DEC_ROUND_UP:        up = 1; break;
+        case DEC_ROUND_HALF_UP:   up = first >= 5; break;
+        case DEC_ROUND_HALF_EVEN: up = first > 5 || (first == 5 && (sticky || (v & 1))); break;
+        default:                  up = 0; break;
+        }
+        if (up && __builtin_add_overflow(v, (u128)1, &v))
+            return DEC_EOVERFLOW;
+    }
+    *mag = v;
+    return inexact;
+}
+
+/*
+ * For from_str_auto: the decimals written (w) and those up to the last
+ * nonzero digit (k), with the exponent applied: "1.50e1" is 15.0, w = 1,
+ * k = 0. Loose: the string is checked when it is read.
+ */
+static void count_decimals(const char *s, size_t len, int64_t *w, int64_t *k)
+{
+    const char *p = s, *end = s + len;
+    int64_t nint = 0, nfrac = 0, last = -1, i = 0, exp = 0;
+    if (p < end && (*p == '-' || *p == '+'))
+        p++;
+    for (; p < end && isdigit_(*p); p++, i++, nint++)
+        if (*p != '0')
+            last = i;
+    if (p < end && *p == '.')
+        for (p++; p < end && isdigit_(*p); p++, i++, nfrac++)
+            if (*p != '0')
+                last = i;
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        int eneg = 0;
+        if (++p < end && (*p == '-' || *p == '+'))
+            eneg = *p++ == '-';
+        for (; p < end && isdigit_(*p); p++)
+            if (exp < EXP_CAP)
+                exp = exp * 10 + (*p - '0');
+        if (eneg)
+            exp = -exp;
+    }
+    /* the last nonzero digit has the weight 10^(nint - 1 - last + exp) */
+    int64_t kk = last < 0 ? 0 : -(nint - 1 - last + exp);
+    *w = nfrac - exp > 0 ? nfrac - exp : 0;
+    *k = kk > 0 ? kk : 0;
+}
+
+/* as dec_from_exp */
+static int dec128_from_exp(dec128_t *r, const char *s, size_t len, int scale, int round, int err)
+{
+    if (!has_exp(s, len))
+        return err;
+    int neg;
+    u128 v;
+    int rc = parse_exp(s, len, scale, round, &neg, &v);
+    if (rc < 0)
+        return rc;
+    i128 c;
+    if (set_signed128(&c, v, neg) != DEC_OK)
+        return DEC_EOVERFLOW;
+    set128(r, c, scale);
+    return rc;
+}
+
 /*
  * Digits are taken 19 at a time into a uint64, then into the u128; the
  * pending ones are taken in at the end of each run of digits, before the
  * string is checked any further. So a number too large is DEC_EOVERFLOW
- * before what follows it is looked at, as with dec_from_strn.
+ * before what follows it is looked at, as with dec_from_strn. A string
+ * with an exponent fails here, and is read by parse_exp instead.
  */
 int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int round)
 {
@@ -1096,7 +1258,7 @@ int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int roun
 #define TAKE_PENDING() do {                                                 \
         if (npend && (__builtin_mul_overflow(v, pow10_128[npend], &v) ||    \
                       __builtin_add_overflow(v, (u128)pend, &v)))           \
-            return DEC_EOVERFLOW;                                           \
+            return dec128_from_exp(r, s, len, scale, round, DEC_EOVERFLOW); \
         pend = 0;                                                           \
         npend = 0;                                                          \
     } while (0)
@@ -1139,7 +1301,7 @@ int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int roun
 #undef TAKE
 #undef TAKE_PENDING
     if (p != end || ndigits == 0)
-        return DEC_EINVAL;
+        return dec128_from_exp(r, s, len, scale, round, DEC_EINVAL);
 
     int inexact = 0;
     if (nfrac < scale) {
@@ -1173,16 +1335,8 @@ int dec128_from_str(dec128_t *r, const char *s, int scale, int round)
 /* as dec_from_strn_auto */
 int dec128_from_strn_auto(dec128_t *r, const char *s, size_t len)
 {
-    const char *end = s + len;
-    const char *p = memchr(s, '.', len);
-    size_t w = 0, k = 0;
-    if (p) {
-        for (p++; p < end && (unsigned)(unsigned char)*p - '0' <= 9; p++) {
-            w++;
-            if (*p != '0')
-                k = w;
-        }
-    }
+    int64_t w, k;
+    count_decimals(s, len, &w, &k);
 
     dec128_t x;
     int rc;

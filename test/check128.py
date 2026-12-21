@@ -4,6 +4,7 @@
 
 Exits with 1 on any mismatch, printing the first ones.
 """
+import re
 import sys
 from fractions import Fraction
 
@@ -46,10 +47,38 @@ def string(c, scale, trim):
     return ("-" if c < 0 else "") + s
 
 
+EXP = re.compile(rb"([+-]?)(\d*)(?:\.(\d*))?[eE]([+-]?\d+)")
+
+
+def with_exp(b):
+    """the value of a string with an exponent, as a Fraction, or None if
+    it is not one; past 10^+-400 a stand-in of the same effect"""
+    m = EXP.fullmatch(b)
+    if not m or not (m.group(2) or m.group(3)):
+        return None
+    digits = m.group(2) + (m.group(3) or b"")
+    mant = Fraction(int(digits), 10 ** len(m.group(3) or b""))
+    if m.group(1) == b"-":
+        mant = -mant
+    ex = int(m.group(4))
+    if mant != 0 and ex > 400:
+        return Fraction(10 ** 200) * (1 if mant > 0 else -1)          # too large anyway
+    if mant != 0 and ex < -400:
+        return Fraction(1 if mant > 0 else -1, 10 ** 200)             # far below any scale
+    return mant * Fraction(10) ** ex if mant != 0 else Fraction(0)
+
+
 def parse(b, scale, rm):
     """dec128_from_strn: (code, coef) or (code,)"""
     if not valid(scale) or rm not in (0, 1, 2, 3):
         return (EINVAL,)
+    if b"e" in b or b"E" in b:
+        v = with_exp(b)
+        if v is None:
+            return (EINVAL,)
+        c = round_int(v * 10 ** scale, rm)
+        inexact = int((v * 10 ** scale).denominator != 1)
+        return (inexact, c) if fits(c) else (EOVERFLOW,)
     n, p, neg = len(b), 0, False
     isdigit = lambda i: i < n and 48 <= b[i] <= 57
     if p < n and b[p] in b"+-":
@@ -92,6 +121,25 @@ def parse(b, scale, rm):
 
 
 def parse_auto(b):
+    if b"e" in b or b"E" in b:
+        v = with_exp(b)
+        if v is None:
+            return (EINVAL,)
+        m = EXP.fullmatch(b)
+        w = max(0, len(m.group(3) or b"") - int(m.group(4)))        # decimals as written
+        q, k = v.denominator, 0                                      # decimals needed: 2^a 5^b
+        while q % 10 == 0 or q % 2 == 0 or q % 5 == 0:
+            q, k = (q // 10, k + 1) if q % 10 == 0 else (q // 2, k + 1) if q % 2 == 0 else (q // 5, k + 1)
+        if k > 38:
+            t = v.numerator // v.denominator if v >= 0 else -((-v.numerator) // v.denominator)
+            return (EOVERFLOW,) if not fits(t) else (EPRECISION,)
+        c = int(v * 10 ** k)
+        if not fits(c):
+            return (EOVERFLOW,)
+        s = k
+        while s < min(w, 38) and fits(c * 10):
+            c, s = c * 10, s + 1
+        return (OK, c, s)
     i = b.find(b".")
     w = k = 0
     if i >= 0:
