@@ -4,6 +4,7 @@
  * dec_t on random inputs.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include "sdec.h"
@@ -344,6 +345,57 @@ static void test_str(void)
     CHECK(strcmp(line, "1.50 1.5 (invalid)") == 0);
 }
 
+/* a string of n digits: "0." and n zeros and "1", or "1" and n zeros, then tail */
+static char *long_str(int frac, size_t n, const char *tail)
+{
+    char *s = malloc(n + strlen(tail) + 4), *p = s;
+    if (frac) {
+        memcpy(p, "0.", 2);
+        p += 2;
+        memset(p, '0', n);
+        p += n;
+        *p++ = '1';
+    } else {
+        *p++ = '1';
+        memset(p, '0', n);
+        p += n;
+    }
+    strcpy(p, tail);
+    return s;
+}
+
+static void test_edges(void)
+{
+    dec128_t r = untouched;
+
+    CHECK(dec128_from_strn(&r, NULL, 0, 2, DEC_ROUND_DOWN) == DEC_EINVAL);
+    CHECK(dec128_from_strn_auto(&r, NULL, 0) == DEC_EINVAL);
+
+    /* rounding up past 2^128 - 1 must not wrap to 0, with an exponent too */
+    CHECK(dec128_from_str(&r, "340282366920938463463374607431768211455.5e0", 0, DEC_ROUND_UP) == DEC_EOVERFLOW);
+    CHECK(dec128_from_str(&r, "3402823669209384634633746074317682114555e-1", 0, DEC_ROUND_UP) == DEC_EOVERFLOW);
+    CHECK(is_untouched(r));
+
+    char *s = long_str(1, 5000000, "e30000000");
+    CHECK(dec128_from_str(&r, s, 2, DEC_ROUND_DOWN) == DEC_EOVERFLOW);
+    CHECK(dec128_from_str_auto(&r, s) == DEC_EOVERFLOW);
+    CHECK(is_untouched(r));
+    free(s);
+    s = long_str(0, 2000000, "e-1000000000");
+    CHECK(dec128_from_str(&r, s, 38, DEC_ROUND_UP) == 1);
+    CHECK(is(r, "0.00000000000000000000000000000000000001"));
+    CHECK(dec128_from_str_auto(&r, s) == DEC_EPRECISION);
+    free(s);
+
+    /* normalize: reserved back to 0 whatever came in */
+    dec128_t g = { 150, 2, 12345 };
+    dec128_t z = dec128_normalize(g);
+    CHECK(z.coef == 15 && z.scale == 1 && z.reserved == 0);
+    g.coef = 0;
+    z = dec128_normalize(g);
+    CHECK(z.scale == 0 && z.reserved == 0);
+}
+
 /* on values that fit in int64, dec128_t answers as dec_t does */
 static uint64_t seed = 0x9E3779B97F4A7C15ULL;
 static uint64_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
@@ -409,6 +461,7 @@ int main(void)
     test_div();
     test_rescale();
     test_str();
+    test_edges();
     test_like_dec();
     if (fails) {
         printf("test_sdec128: %d of %d checks failed\n", fails, checks);

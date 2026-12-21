@@ -9,7 +9,7 @@
  * Functions return 0 (or a positive length, or 1 for a rounded string) on
  * success and a negative DEC_E* code on failure. On failure the output is left untouched.
  *
- * Requires GCC or Clang (__int128, __builtin_*_overflow).
+ * Requires GCC or Clang on a 64-bit target (__int128, __builtin_*_overflow).
  */
 #ifndef _SDEC_H_
 #define _SDEC_H_

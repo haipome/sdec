@@ -11,7 +11,8 @@ static void count_decimals(const char *s, size_t len, int64_t *w, int64_t *k);
 
 static inline int has_exp(const char *s, size_t len)
 {
-    return memchr(s, 'e', len) != NULL || memchr(s, 'E', len) != NULL;
+    /* memchr must not see NULL, even for 0 bytes */
+    return len != 0 && (memchr(s, 'e', len) != NULL || memchr(s, 'E', len) != NULL);
 }
 
 /* 10^0 .. 10^19: 10^19 still fits in uint64 */
@@ -425,9 +426,9 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
 
     const char *p = s, *end = s + len;
     int neg = 0;
-    int ndigits = 0;        /* digits seen */
-    int taken = 0;          /* digits taken into v */
-    int nfrac = 0;          /* decimals taken into v */
+    int64_t ndigits = 0;    /* digits seen: int64, for strings of any length */
+    int64_t taken = 0;      /* digits taken into v */
+    int nfrac = 0;          /* decimals taken into v, at most scale */
     int first = -1;         /* the first decimal dropped, -1 if none */
     int sticky = 0;         /* a nonzero decimal dropped after it */
     int inexact = 0;        /* a nonzero decimal was dropped */
@@ -1082,6 +1083,7 @@ int dec128_rescale(dec128_t *r, dec128_t a, int scale, int round)
 
 dec128_t dec128_normalize(dec128_t a)
 {
+    a.reserved = 0;
     if (a.coef == 0) {
         a.scale = 0;
         return a;
@@ -1098,8 +1100,13 @@ static inline int isdigit_(char c)
     return (unsigned)(unsigned char)c - '0' <= 9;
 }
 
-/* an exponent of a million or more reads as a million: the same result */
-#define EXP_CAP 1000000
+/*
+ * An exponent past 10^17 reads as about 10^17: no string has that many
+ * digits, so the result is the same, and nint + scale + exp still fits in
+ * an int64. (A cap near the number of digits would not do: 5,000,000
+ * zeros after the dot and e30000000 must still be too large.)
+ */
+#define EXP_CAP 100000000000000000LL
 
 /*
  * A string with an exponent, [+-]digits[.digits]e[+-]digits (e or E): it
@@ -1247,8 +1254,8 @@ int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int roun
 
     const char *p = s, *end = s + len;
     int neg = 0;
-    int ndigits = 0;        /* digits seen */
-    int nfrac = 0;          /* decimals taken in */
+    int64_t ndigits = 0;    /* digits seen: int64, for strings of any length */
+    int nfrac = 0;          /* decimals taken in, at most scale */
     int first = -1;         /* the first decimal dropped, -1 if none */
     int sticky = 0;         /* a nonzero decimal dropped after it */
     int npend = 0;          /* digits in pend */

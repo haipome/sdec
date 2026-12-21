@@ -4,6 +4,7 @@
  * error.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include "sdec.h"
@@ -392,6 +393,63 @@ static void test_from_str_exp(void)
     CHECK(is_untouched(r));
 }
 
+/* a string of n digits: "0." and n zeros and "1", or "1" and n zeros, then tail */
+static char *long_str(int frac, size_t n, const char *tail)
+{
+    char *s = malloc(n + strlen(tail) + 4), *p = s;
+    if (frac) {
+        memcpy(p, "0.", 2);
+        p += 2;
+        memset(p, '0', n);
+        p += n;
+        *p++ = '1';
+    } else {
+        *p++ = '1';
+        memset(p, '0', n);
+        p += n;
+    }
+    strcpy(p, tail);
+    return s;
+}
+
+static void test_edges(void)
+{
+    dec_t r = untouched;
+
+    /* NULL with no bytes is an empty string */
+    CHECK(dec_from_strn(&r, NULL, 0, 2, DEC_ROUND_DOWN) == DEC_EINVAL);
+    CHECK(dec_from_strn_auto(&r, NULL, 0) == DEC_EINVAL);
+
+    /* rounding up past 2^64 - 1 must not wrap to 0 */
+    CHECK(dec_from_str(&r, "18446744073709551615.5", 0, DEC_ROUND_UP) == DEC_EOVERFLOW);
+
+    /* the slow path of add checks the scales */
+    dec_t bad = DEC_INIT(1, 40);
+    CHECK(dec_add(&r, d("1.00"), bad) == DEC_EINVAL);
+    CHECK(dec_sub(&r, bad, d("1.00")) == DEC_EINVAL);
+    CHECK(is_untouched(r));
+
+    /* exponents far past the digits of a long string: no cap may change the result */
+    char *s = long_str(1, 5000000, "e30000000");        /* about 10^24999999 */
+    CHECK(dec_from_str(&r, s, 2, DEC_ROUND_DOWN) == DEC_EOVERFLOW);
+    CHECK(dec_from_str_auto(&r, s) == DEC_EOVERFLOW);
+    CHECK(is_untouched(r));
+    free(s);
+    s = long_str(0, 2000000, "e-1000000000");           /* about 10^-999998000 */
+    CHECK(dec_from_str(&r, s, 2, DEC_ROUND_DOWN) == 1);
+    CHECK(is(r, "0.00"));
+    CHECK(dec_from_str(&r, s, 2, DEC_ROUND_UP) == 1);
+    CHECK(is(r, "0.01"));
+    CHECK(dec_from_str_auto(&r, s) == DEC_EPRECISION);
+    free(s);
+    s = long_str(1, 3000000, "e3000005");               /* 1 * 10^4: exactly 10000 */
+    CHECK(dec_from_str(&r, s, 2, DEC_ROUND_DOWN) == DEC_OK);
+    CHECK(is(r, "10000.00"));
+    CHECK(dec_from_str_auto(&r, s) == DEC_OK);
+    CHECK(is(r, "10000"));
+    free(s);
+}
+
 static void test_from_str_auto(void)
 {
     dec_t r;
@@ -521,6 +579,7 @@ int main(void)
     test_from_str();
     test_from_str_auto();
     test_from_str_exp();
+    test_edges();
     test_to_str();
     test_str();
     if (fails) {

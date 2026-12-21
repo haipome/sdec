@@ -21,7 +21,7 @@ printf("quote %s\n", dec_str(quote, false));
 - **Strings keep the scale:** `"1.50"` reads as `{150, 2}` and writes back as `"1.50"`.
 - **Thread safe:** no global state.
 
-Requires GCC or Clang (`__int128`, `__builtin_*_overflow`). Usable from C++. On x86_64 the 128/64 division is one `divq`; elsewhere, or with `-DDEC_PLAIN_C`, plain C with the same results.
+Requires GCC or Clang on a 64-bit target (`__int128`, `__builtin_*_overflow`; 32-bit targets have no `__int128`, so neither type builds there). Usable from C++. On x86_64 the 128/64 division is one `divq`; elsewhere, or with `-DDEC_PLAIN_C`, plain C with the same results.
 
 ## Range
 
@@ -88,7 +88,7 @@ const char *dec_strerror(int err);
 
 **Validation.** Check a `dec_t` read from a file, the network or shared memory with `dec_valid()`. `dec_mul`, `dec_div`, `dec_rescale` and `dec_to_str` return `DEC_EINVAL` on a bad scale; the same-scale inline `dec_add`/`dec_sub`/`dec_cmp` and `dec_normalize` do not check it (their result is then meaningless, but memory safe).
 
-**Strings.** Format `[+-]digits[.digits][e[+-]digits]`, no spaces; `.5`, `5.` and `1E+05` are accepted. The exponent is there for input from other systems, such as `"1e-7"` from JavaScript or `"1E-7"` from Python's `Decimal`: the value is still kept in fixed point, and written without it. Too large for int64: `DEC_EOVERFLOW`.
+**Strings.** Format `[+-]digits[.digits][e[+-]digits]`, no spaces; `.5`, `5.` and `1E+05` are accepted. The exponent is there for input from other systems, such as `"1e-7"` from JavaScript or `"1E-7"` from Python's `Decimal`: the value is still kept in fixed point, and written without it. Too large for int64: `DEC_EOVERFLOW`. A string without an exponent is read in one pass, so a number too large is `DEC_EOVERFLOW` even if a bad character follows it; one with an exponent is checked whole first, so there a bad string is `DEC_EINVAL`. Strings of any length are read right, exponents of any size included.
 The result has the scale given: missing decimals are zeros, extra ones are rounded off with `round`, usually `DEC_ROUND_DOWN`. With scale 2, `"1.5"` → `1.50`, and `"1.239"` → `1.23` (DOWN) or `1.24` (HALF_UP). It returns 1 when a nonzero decimal was rounded off (`"1.239"`, not `"1.2300"`), so input with more decimals than allowed can be rejected with `rc == 1`.
 `dec_from_str_auto` is for strings whose scale is not known in advance (config, generic logs): the scale is the number of decimals written (`"1.50"` → `{150, 2}`), less the exponent if there is one (`"1.50e1"` → `{150, 1}`, `"1e-7"` → `{1, 7}`), and it never rounds. Trailing zeros are dropped only as far as needed to fit. A nonzero decimal past the 18th is `DEC_EPRECISION`.
 `dec_to_str` and `dec_str` write exactly `scale` decimals when `trim` is false (`"1.5000"`), so `dec_from_str` with that scale, or `dec_from_str_auto`, reads it back unchanged; with `trim` true they drop trailing zeros and a bare dot (`"1.5000"` → `"1.5"`, `"2.00"` → `"2"`).
@@ -125,7 +125,7 @@ make test       # everything under ASan/UBSan, dec_str also under TSan; needs py
 make bench
 ```
 
-- `test/test_sdec.c`: every function, rounding mode and error, with hand-computed results.
+- `test/test_sdec.c`: every function, rounding mode and error, with hand-computed results; edge cases such as `NULL` with length 0, rounding up past 2^64 - 1, and strings of millions of digits with huge exponents.
 - `test/test_ref.c`: random inputs checked against `test/ref_dec.c`, the plain implementation before optimization: results, error codes, untouched outputs, mutated strings. 3M rounds, plus 1M on the `DEC_PLAIN_C` path.
 - `test/test_str.c`: the `dec_str` ring, and 8 threads at once.
 - `test/test_sdec128.c`: every `dec128_t` function, with results worked out by hand or with Python's `decimal`; and on 300K random values that fit in int64, the same answers as `dec_t`.
@@ -183,7 +183,7 @@ The mpdecimal values are allocated once and reused, so most of its loops do not 
 | operations | add, sub, mul, div, rescale, cmp | also sqrt, exp, ln, log10, pow, fma, ... |
 | rounding modes | 4 | 8 |
 | errors | return codes | status flags, signals, traps |
-| code | ~1,600 lines | ~20,000 lines |
+| code | ~1,700 lines | ~20,000 lines |
 | license | MIT | BSD-2-Clause |
 
 **sdec fits** where every amount has a precision fixed in advance and the values stay within int64 (`dec_t`) or int128 (`dec128_t`): exchange matching and settlement, balances and ledgers, order books, risk checks, on-chain amounts; hot paths where nanoseconds matter; values kept in structs, shared memory or messages as is.
