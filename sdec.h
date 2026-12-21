@@ -7,12 +7,19 @@
  * Safe to copy, embed and memcpy. It can be stored or sent as it is (host
  * byte order); check data from outside with dec_valid() before using it.
  * Functions return 0 (or a positive length, or 1 for a rounded string) on
- * success and a negative DEC_E* code on failure. On failure the output is left untouched.
+ * success and a negative DEC_E* code on failure. On failure the output is
+ * left untouched.
  *
- * Requires GCC or Clang on a 64-bit target (__int128, __builtin_*_overflow).
+ * Requires GCC or Clang, on a target with __int128 (64-bit ones and wasm32;
+ * not i386, armv7 or riscv32), and __builtin_*_overflow.
  */
 #ifndef _SDEC_H_
 #define _SDEC_H_
+
+/* dec_t too needs __int128, for the products and quotients of mul and div */
+#ifndef __SIZEOF_INT128__
+#error "sdec needs __int128: GCC or Clang on a 64-bit target (or wasm32)"
+#else   /* the rest is left out, so that the error above is the only one */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -276,4 +283,5 @@ static inline int dec128_cmp(dec128_t a, dec128_t b)
 }
 #endif
 
-#endif
+#endif  /* __SIZEOF_INT128__ */
+#endif  /* _SDEC_H_ */

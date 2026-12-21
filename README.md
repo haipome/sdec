@@ -21,7 +21,7 @@ printf("quote %s\n", dec_str(quote, false));
 - **Strings keep the scale:** `"1.50"` reads as `{150, 2}` and writes back as `"1.50"`.
 - **Thread safe:** no global state.
 
-Requires GCC or Clang on a 64-bit target (`__int128`, `__builtin_*_overflow`; 32-bit targets have no `__int128`, so neither type builds there). Usable from C++. On x86_64 the 128/64 division is one `divq`; elsewhere, or with `-DDEC_PLAIN_C`, plain C with the same results.
+Requires GCC or Clang, and a target with `__int128`: the 64-bit ones (x86_64, aarch64, ...) and wasm32, but not i386, armv7 or riscv32. `dec_t` needs it too, for the products and quotients of `dec_mul` and `dec_div`; elsewhere `sdec.h` stops the build with one clear error. Usable from C++. On x86_64 the 128/64 division is one `divq`; elsewhere, or with `-DDEC_PLAIN_C`, plain C with the same results.
 
 ## Range
 
