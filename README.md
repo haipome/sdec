@@ -1,6 +1,6 @@
 # sdec
 
-sdec is a **s**imple **dec**imal: fixed-point on int64, in C. Two files (`sdec.h`, `sdec.c`), libc only. Made for exchanges and ledgers: exact amounts and prices, controlled rounding, a few nanoseconds per operation.
+sdec is a **s**imple **dec**imal: fixed-point on int64, in C. Two files (`sdec.h`, `sdec.c`), libc only. Made for exchanges and ledgers: exact amounts and prices, controlled rounding, a few nanoseconds per operation. For the values that do not fit in int64, such as on-chain amounts with 18 decimals, `dec128_t` does the same on int128.
 
 ```c
 dec_t price, amount, quote;
@@ -32,7 +32,30 @@ Requires GCC or Clang (`__int128`, `__builtin_*_overflow`). Usable from C++. On 
 | 8 | 9.22 × 10^10 | crypto amounts, prices |
 | 18 | 9.22 | rates |
 
-Results out of range return `DEC_EOVERFLOW`. Check the limit when you choose each asset's scale.
+Results out of range return `DEC_EOVERFLOW`. Check the limit when you choose each asset's scale. Past it, use `dec128_t`.
+
+## dec128_t: past int64
+
+The same on `__int128`, scale 0..38, for the few places that need it; the rest stays on `dec_t`.
+
+| scale | max ≈ | typical use |
+|---|---|---|
+| 0 | 1.70 × 10^38 | |
+| 8 | 1.70 × 10^30 | |
+| 18 | 1.70 × 10^20 | on-chain amounts (ETH and most ERC-20 tokens have 18 decimals) |
+| 38 | 1.70 | |
+
+- **32 bytes**, 16-byte aligned: `{__int128 coef; int64_t scale; int64_t reserved;}`. `reserved` is always 0, so that every byte is defined, as with `dec_t`.
+- **The same functions**, `dec128_` in place of `dec_`, with the same error codes, rounding modes and rules: `dec128_add`, `dec128_mul`, `dec128_from_str`, `dec128_str` and so on. `DEC128_INIT(coef, scale)`, `DEC128_STR_SIZE` (48).
+- **Conversions:** `dec128_from_dec(a)` is exact; `dec128_to_dec(&r, a)` fails with `DEC_EINVAL` for a scale past 18 and `DEC_EOVERFLOW` for a coef past int64 (rescale first).
+- **Speed:** values that fit in int64 take the 64-bit paths of `dec_t`, at 1.1 to 2.4 times its time (mostly about 1.5); larger ones take 128- and 256-bit arithmetic, still 2 to 11 times faster than mpdecimal (see Performance). On hot paths, keep `dec_t`.
+
+```c
+dec128_t amount, price, quote;
+dec128_from_str(&amount, "1234567.123456789012345678", 18, DEC_ROUND_DOWN);   /* 18 decimals, past int64 */
+dec128_from_str(&price, "3456.78901234", 8, DEC_ROUND_DOWN);
+dec128_mul(&quote, amount, price, 8, DEC_ROUND_DOWN);                         /* 4267638067.36162853 */
+```
 
 ## API
 
@@ -88,69 +111,86 @@ Typical exchange use: freeze funds for an order rounding `UP`, so the frozen amo
 | code | value | meaning |
 |---|---|---|
 | `DEC_OK` | 0 | success |
-| `DEC_EOVERFLOW` | -1 | result does not fit in int64 |
+| `DEC_EOVERFLOW` | -1 | result does not fit in int64 (int128 for `dec128_t`) |
 | `DEC_EDIVZERO` | -2 | division by zero |
 | `DEC_EINVAL` | -3 | bad scale, rounding mode or string |
-| `DEC_EPRECISION` | -4 | `dec_from_str_auto`: nonzero decimals past the 18th |
+| `DEC_EPRECISION` | -4 | `from_str_auto`: nonzero decimals past the 18th (38th for `dec128_t`) |
 | `DEC_ESIZE` | -5 | buffer too small |
 
 ## Build and test
 
 ```
 make            # libsdec.a; or copy sdec.h and sdec.c into your project
-make test       # everything under ASan/UBSan, dec_str also under TSan
+make test       # everything under ASan/UBSan, dec_str also under TSan; needs python3
 make bench
 ```
 
 - `test/test_sdec.c`: every function, rounding mode and error, with hand-computed results.
 - `test/test_ref.c`: random inputs checked against `test/ref_dec.c`, the plain implementation before optimization: results, error codes, untouched outputs, mutated strings. 3M rounds, plus 1M on the `DEC_PLAIN_C` path.
 - `test/test_str.c`: the `dec_str` ring, and 8 threads at once.
+- `test/test_sdec128.c`: every `dec128_t` function, with results worked out by hand or with Python's `decimal`; and on 300K random values that fit in int64, the same answers as `dec_t`.
+- `test/gen128.c` with `test/check128.py`: random `dec128_t` cases over the whole range of int128 and scales 0..38, checked with Python's integers and fractions: results, error codes, untouched outputs, mutated strings; and the 256/128-bit division itself on digits that reach its rare branches. 1M rounds, plus 300K on the `DEC_PLAIN_C` path.
 - `test/gen_pow10.py`: generates and verifies the reciprocal table used to divide by 10^k.
 
 ## Performance
 
-`make bench` and `make bench-mpdec` (needs libmpdec) run the same operations on the same data. Intel Xeon 2.10GHz cloud VM, GCC 13 -O2, mpdecimal 4.0.1; best of 5 runs, ns per operation:
+`make bench` and `make bench-mpdec` (needs libmpdec) run the same operations on the same data. Intel Xeon 2.30GHz cloud VM, GCC 13 -O2, mpdecimal 4.0.1; best of 5 runs, ns per operation.
 
-| operation | sdec | mpdecimal | × |
+Values that fit in int64:
+
+| operation | dec_t | dec128_t | mpdecimal |
 |---|---|---|---|
-| add, same scale | 1.3 | 15.5 | 12 |
-| cmp, same scale | 1.4 | 4.3 | 3 |
-| add, scales 2 and 6 | 3.1 | 25.2 | 8 |
-| mul price(2) × amount(6) → 8, exact | 3.9 | 14.6 | 4 |
-| mul quote(8) × rate(4) → 8, UP | 6.0 | 45.5 | 8 |
-| mul price(2) × amount(6) → 4, HALF_EVEN | 6.1 | 44.2 | 7 |
-| div quote(8) / amount(6) → 2, DOWN | 5.7 | 108.4 | 19 |
-| div quote(8) / amount(6) → 8, DOWN | 9.7 | 110.5 | 11 |
-| rescale 8 → 2, DOWN | 3.8 | 19.4 | 5 |
-| rescale 2 → 8 | 2.5 | 13.6 | 5 |
-| to_str (8 decimals) | 17.6 | 45.0 | 3 |
-| from_str (8 decimals) | 28.7 | 78.0 | 3 |
+| add, same scale | 0.9 | 1.6 | 11.5 |
+| cmp, same scale | 0.9 | 1.6 | 3.5 |
+| add, scales 2 and 6 | 2.3 | 5.5 | 18.5 |
+| mul price(2) × amount(6) → 8, exact | 2.9 | 5.6 | 11.3 |
+| mul quote(8) × rate(4) → 8, UP | 4.5 | 6.5 | 33.0 |
+| mul price(2) × amount(6) → 4, HALF_EVEN | 4.5 | 6.4 | 32.4 |
+| div quote(8) / amount(6) → 2, DOWN | 4.4 | 6.1 | 78.7 |
+| div quote(8) / amount(6) → 8, DOWN | 7.2 | 11.3 | 79.7 |
+| rescale 8 → 2, DOWN | 2.8 | 4.5 | 14.2 |
+| rescale 2 → 8 | 1.5 | 3.2 | 8.8 |
+| to_str (8 decimals) | 13.0 | 14.2 | 32.8 |
+| from_str (8 decimals) | 21.7 | 19.4 | 49.4 |
 
-The mpdecimal values are allocated once and reused, so most of its loops do not allocate; a new `mpd_t` for each result (`mpd_qnew`/`mpd_del`) adds about 20 ns. Its rounding to a scale is a `mpd_qrescale` after the operation, as `quantize()` in Python. The two give the same results.
+Values past int64, an amount with 18 decimals up to 10^6:
+
+| operation | dec128_t | mpdecimal |
+|---|---|---|
+| add amount(18) + amount(18) | 1.6 | 11.5 |
+| mul amount(18) × price(8) → 8, DOWN | 12.4 | 41.1 |
+| mul amount(18) × rate(18) → 18, UP | 14.9 | 41.0 |
+| div quote(8) / price(8) → 18, DOWN | 11.4 | 97.5 |
+| div quote(8) / amount(18) → 8, DOWN | 22.4 | 251.4 |
+| rescale 18 → 8, DOWN | 8.2 | 15.6 |
+| to_str (18 decimals) | 19.5 | 39.9 |
+| from_str (18 decimals) | 21.8 | 69.0 |
+
+The mpdecimal values are allocated once and reused, so most of its loops do not allocate; a new `mpd_t` for each result (`mpd_qnew`/`mpd_del`) adds about 15 ns. Its rounding to a scale is a `mpd_qrescale` after the operation, as `quantize()` in Python. All three give the same results.
 
 ## sdec or mpdecimal
 
 [mpdecimal](https://www.bytereef.org/mpdecimal/) (libmpdec) is the C library behind Python's `decimal`: arbitrary precision, the full General Decimal Arithmetic specification.
 
-| | sdec | mpdecimal |
+| | sdec (`dec_t`, `dec128_t`) | mpdecimal |
 |---|---|---|
-| value | 16 bytes, inline, no pointer | 48-byte `mpd_t` + coefficient on the heap (16 bytes up to 38 digits) |
+| value | 16 or 32 bytes, inline, no pointer | 48-byte `mpd_t` + coefficient on the heap (16 bytes up to 38 digits) |
 | copy, store, send | `memcpy`, as is | through its API or a string |
 | allocation | never | on create and when a result grows (static storage possible) |
-| digits | up to 18–19 (\|coef\| < 9.22 × 10^18) | up to 999,999,999,999,999,999 (set by the context) |
-| decimals / exponent | scale 0..18 | exponent ±999,999,999,999,999,999 |
+| digits | up to 18–19 (`dec_t`), 38–39 (`dec128_t`) | up to 999,999,999,999,999,999 (set by the context) |
+| decimals / exponent | scale 0..18, 0..38 | exponent ±999,999,999,999,999,999 |
 | special values | none | NaN, ±Infinity, -0 |
 | operations | add, sub, mul, div, rescale, cmp | also sqrt, exp, ln, log10, pow, fma, ... |
 | rounding modes | 4 | 8 |
 | errors | return codes | status flags, signals, traps |
-| code | ~800 lines | ~20,000 lines |
+| code | ~1,600 lines | ~20,000 lines |
 | license | MIT | BSD-2-Clause |
 
-**sdec fits** where every amount has a precision fixed in advance and the values stay within int64: exchange matching and settlement, balances and ledgers, order books, risk checks; hot paths where nanoseconds matter; values kept in structs, shared memory or messages as is.
+**sdec fits** where every amount has a precision fixed in advance and the values stay within int64 (`dec_t`) or int128 (`dec128_t`): exchange matching and settlement, balances and ledgers, order books, risk checks, on-chain amounts; hot paths where nanoseconds matter; values kept in structs, shared memory or messages as is.
 
 **mpdecimal fits** where sdec does not:
 
-- values that do not fit: more than about 18 significant digits, or a large value with many decimals (at scale 18 the limit is 9.22);
+- values that do not fit: more than about 38 significant digits, or a large value with many decimals (at scale 38 the limit is 1.70);
 - intermediate results with a wide range, such as compound interest, or exp, ln, pow, sqrt;
 - precision or scale that varies at run time, or general decimal input of any size;
 - the semantics of IEEE 754 decimal or of Python's `decimal`, including NaN and infinities.

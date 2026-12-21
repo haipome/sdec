@@ -7,3 +7,6 @@ test/test_str
 test/test_str_tsan
 test/bench
 test/bench_mpdec
+test/test_sdec128
+test/gen128
+test/gen128_plain

@@ -1,6 +1,6 @@
 /*
  * The operations of bench.c with mpdecimal (libmpdec), on the same data,
- * for the comparison in README.md. Needs libmpdec installed:
+ * values past int64 included, for the comparison in README.md. Needs libmpdec installed:
  *
  *     make bench-mpdec
  *
@@ -43,7 +43,7 @@ static double now(void)
             }                                                               \
         double t = now() - t0;                                              \
         sink = acc;                                                         \
-        printf("%-40s %6.2f ns\n", name, t * 1e9 / ((double)N * ROUNDS));   \
+        printf("%-44s %6.2f ns\n", name, t * 1e9 / ((double)N * ROUNDS));   \
     } while (0)
 
 static mpd_t *to_mpd(dec_t d)
@@ -65,6 +65,37 @@ static int same(const mpd_t *m, dec_t d)
     return eq;
 }
 
+/*
+ * Values past int64, for dec128_t: an amount with 18 decimals up to 10^6
+ * (coef up to 10^24), a price with 8 decimals from 1 to 5000, their quote
+ * with 8, a rate with 18 from 0.001 to 0.004. The same in bench_mpdec.c.
+ */
+static uint64_t wseed = 12345;
+static uint64_t wrnd(void) { wseed ^= wseed << 13; wseed ^= wseed >> 7; wseed ^= wseed << 17; return wseed; }
+
+static void wide_values(dec128_t *amount, dec128_t *price, dec128_t *quote, dec128_t *rate)
+{
+    __int128 whole = (__int128)(wrnd() % 1000000), frac = (__int128)(wrnd() % 1000000000000000000ULL);
+    dec128_make(amount, whole * 1000000000000000000LL + frac, 18);
+    dec128_make(price, (__int128)(100000000ULL + wrnd() % 500000000000ULL), 8);
+    dec128_mul(quote, *amount, *price, 8, DEC_ROUND_DOWN);
+    dec128_make(rate, (__int128)(1000000000000000ULL + wrnd() % 3000000000000000ULL), 18);
+}
+
+static mpd_t *to_mpd128(dec128_t d)
+{
+    mpd_context_t c;
+    uint32_t st = 0;
+    mpd_maxcontext(&c);
+    mpd_t *m = mpd_qnew();
+    mpd_qset_string(m, dec128_str(d, false), &c, &st);
+    return m;
+}
+
+static mpd_t *wamount[N], *wprice[N], *wquote[N], *wrate[N];
+static dec128_t da128[N], dq128[N], dr128[N];
+static char wstr[N][48];
+
 int main(void)
 {
     dec_t dp[N], da[N], dq[N], dr[N];
@@ -84,6 +115,13 @@ int main(void)
         quote[i] = to_mpd(dq[i]);
         rate[i] = to_mpd(dr[i]);
         bal[i] = to_mpd(db);
+        dec128_t wp;
+        wide_values(&da128[i], &wp, &dq128[i], &dr128[i]);
+        wamount[i] = to_mpd128(da128[i]);
+        wprice[i] = to_mpd128(wp);
+        wquote[i] = to_mpd128(dq128[i]);
+        wrate[i] = to_mpd128(dr128[i]);
+        dec128_to_str(wstr[i], sizeof(wstr[i]), da128[i], false);
     }
 
     mpd_context_t ctx;
@@ -109,6 +147,21 @@ int main(void)
     BENCH("from_str (8 decimals)", { mpd_qset_string(r, str[i], &ctx, &st); acc += r->digits; });
     BENCH("mul exact, new result (qnew/del)", { mpd_t *x = mpd_qnew(); mpd_qmul(x, price[i], amount[j], &ctx, &st); acc += x->digits; mpd_del(x); });
 
+    printf("\nvalues past int64: amount(18) up to 10^6\n");
+    ctx.prec = 76;
+    BENCH("add amount(18) + amount(18)", { mpd_qadd(r, wamount[i], wamount[j], &ctx, &st); acc += r->digits; });
+    ctx.round = MPD_ROUND_DOWN;
+    BENCH("mul amount(18) x price(8) -> 8, DOWN", { mpd_qmul(t, wamount[i], wprice[j], &ctx, &st); mpd_qrescale(r, t, -8, &ctx, &st); acc += r->digits; });
+    ctx.round = MPD_ROUND_UP;
+    BENCH("mul amount(18) x rate(18) -> 18, UP", { mpd_qmul(t, wamount[i], wrate[j], &ctx, &st); mpd_qrescale(r, t, -18, &ctx, &st); acc += r->digits; });
+    ctx.round = MPD_ROUND_DOWN;
+    BENCH("div quote(8) / price(8) -> 18, DOWN", { mpd_qdiv(t, wquote[i], wprice[j], &ctx, &st); mpd_qrescale(r, t, -18, &ctx, &st); acc += r->digits; });
+    BENCH("div quote(8) / amount(18) -> 8, DOWN", { mpd_qdiv(t, wquote[i], wamount[j], &ctx, &st); mpd_qrescale(r, t, -8, &ctx, &st); acc += r->digits; });
+    BENCH("rescale 18 -> 8, DOWN", { mpd_qrescale(r, wamount[i], -8, &ctx, &st); acc += r->digits; });
+    BENCH("to_str (18 decimals)", { char *s = mpd_to_sci(wamount[i], 0); acc += s[0]; mpd_free(s); });
+    BENCH("from_str (18 decimals)", { mpd_qset_string(r, wstr[i], &ctx, &st); acc += r->digits; });
+    ctx.prec = 38;
+
     /* the two give the same answers */
     int differ = 0;
     for (int i = 0; i < N; i++) {
@@ -124,6 +177,25 @@ int main(void)
         mpd_qrescale(r, t, -8, &ctx, &st);
         dec_div(&x, dq[i], da[j], 8, DEC_ROUND_DOWN);
         differ += !same(r, x);
+
+        /* past int64, with dec128_t */
+        dec128_t y;
+        char *s;
+        ctx.prec = 76;
+        mpd_qdiv(t, wquote[i], wamount[j], &ctx, &st);
+        mpd_qrescale(r, t, -8, &ctx, &st);
+        dec128_div(&y, dq128[i], da128[j], 8, DEC_ROUND_DOWN);
+        s = mpd_to_sci(r, 0);
+        differ += strcmp(s, dec128_str(y, false)) != 0;
+        mpd_free(s);
+        ctx.round = MPD_ROUND_UP;
+        mpd_qmul(t, wamount[i], wrate[j], &ctx, &st);
+        mpd_qrescale(r, t, -18, &ctx, &st);
+        dec128_mul(&y, da128[i], dr128[j], 18, DEC_ROUND_UP);
+        s = mpd_to_sci(r, 0);
+        differ += strcmp(s, dec128_str(y, false)) != 0;
+        mpd_free(s);
+        ctx.prec = 38;
     }
     printf("results %s sdec's\n", differ ? "DIFFER from" : "same as");
     printf("mpdecimal %s: sizeof(mpd_t) %zu, coefficient of a small value %lld bytes on the heap\n",

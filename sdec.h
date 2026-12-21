@@ -41,7 +41,7 @@ enum {
     DEC_EOVERFLOW   = -1,       /* result does not fit in int64 */
     DEC_EDIVZERO    = -2,
     DEC_EINVAL      = -3,       /* bad argument or bad string */
-    DEC_EPRECISION  = -4,       /* dec_from_str_auto: nonzero decimals past the 18th */
+    DEC_EPRECISION  = -4,       /* from_str_auto: nonzero decimals past the 18th (38th) */
     DEC_ESIZE       = -5,       /* buffer too small */
 };
 
@@ -173,6 +173,99 @@ static inline int dec_cmp(dec_t a, dec_t b)
 {
     if (a.scale != b.scale)
         return dec_cmp_slow(a, b);
+    return (a.coef > b.coef) - (a.coef < b.coef);
+}
+
+/* ======================================================================
+ * dec128_t: the same on __int128, for values past int64
+ *
+ * value = coef / 10^scale, scale in 0..38, |coef| < 1.7 * 10^38. For the
+ * few places that need it, such as on-chain amounts with 18 decimals; the
+ * rest stays on dec_t. 32 bytes, 16-byte aligned; `reserved` is always 0,
+ * so that every byte is defined. The functions are those of dec_t, with
+ * the same error codes and rounding modes. On values that fit in int64
+ * they take the 64-bit paths of dec_t, at 1.1 to 2.4 times its time
+ * (see README.md).
+ * ====================================================================== */
+
+#define DEC128_MAX_SCALE    38
+#define DEC128_STR_SIZE     48      /* enough for any dec128_t as string, with NUL */
+
+typedef struct dec128_t {
+    __int128 coef;
+    int64_t scale;
+    int64_t reserved;               /* 0 */
+} dec128_t;
+
+#ifdef __cplusplus
+static_assert(sizeof(dec128_t) == 32, "dec128_t must be 32 bytes");
+#else
+_Static_assert(sizeof(dec128_t) == 32, "dec128_t must be 32 bytes");
+#endif
+
+/* static initializer: dec128_t wei = DEC128_INIT(1, 18); */
+#define DEC128_INIT(coef, scale) { (coef), (scale), 0 }
+
+int dec128_make(dec128_t *r, __int128 coef, int scale);
+static inline int dec128_valid(dec128_t a) { return a.scale >= 0 && a.scale <= DEC128_MAX_SCALE; }
+
+/* dec_t -> dec128_t is exact. dec128_t -> dec_t: DEC_EINVAL for a scale
+ * past 18 and DEC_EOVERFLOW for a coef past int64; rescale first. */
+dec128_t dec128_from_dec(dec_t a);
+int dec128_to_dec(dec_t *r, dec128_t a);
+
+static inline int dec128_add(dec128_t *r, dec128_t a, dec128_t b);
+static inline int dec128_sub(dec128_t *r, dec128_t a, dec128_t b);
+int dec128_mul(dec128_t *r, dec128_t a, dec128_t b, int scale, int round);
+int dec128_div(dec128_t *r, dec128_t a, dec128_t b, int scale, int round);
+int dec128_rescale(dec128_t *r, dec128_t a, int scale, int round);
+
+static inline int dec128_cmp(dec128_t a, dec128_t b);
+static inline int dec128_sign(dec128_t a)    { return (a.coef > 0) - (a.coef < 0); }
+static inline int dec128_is_zero(dec128_t a) { return a.coef == 0; }
+dec128_t dec128_normalize(dec128_t a);
+
+int dec128_from_str(dec128_t *r, const char *s, int scale, int round);
+int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int round);
+int dec128_from_str_auto(dec128_t *r, const char *s);     /* DEC_EPRECISION past 38 decimals */
+int dec128_from_strn_auto(dec128_t *r, const char *s, size_t len);
+int dec128_to_str(char *buf, size_t size, dec128_t a, bool trim);
+const char *dec128_str(dec128_t a, bool trim);
+
+int dec128_add_slow(dec128_t *r, dec128_t a, dec128_t b);
+int dec128_sub_slow(dec128_t *r, dec128_t a, dec128_t b);
+int dec128_cmp_slow(dec128_t a, dec128_t b);
+
+static inline int dec128_add(dec128_t *r, dec128_t a, dec128_t b)
+{
+    __int128 c;
+    if (a.scale != b.scale)
+        return dec128_add_slow(r, a, b);
+    if (__builtin_add_overflow(a.coef, b.coef, &c))
+        return DEC_EOVERFLOW;
+    r->coef = c;
+    r->scale = a.scale;
+    r->reserved = 0;
+    return DEC_OK;
+}
+
+static inline int dec128_sub(dec128_t *r, dec128_t a, dec128_t b)
+{
+    __int128 c;
+    if (a.scale != b.scale)
+        return dec128_sub_slow(r, a, b);
+    if (__builtin_sub_overflow(a.coef, b.coef, &c))
+        return DEC_EOVERFLOW;
+    r->coef = c;
+    r->scale = a.scale;
+    r->reserved = 0;
+    return DEC_OK;
+}
+
+static inline int dec128_cmp(dec128_t a, dec128_t b)
+{
+    if (a.scale != b.scale)
+        return dec128_cmp_slow(a, b);
     return (a.coef > b.coef) - (a.coef < b.coef);
 }
 
