@@ -199,8 +199,9 @@ static inline int dec_cmp(dec_t a, dec_t b)
  * (about 1.7 * 10^38). For the few places that need it, such as on-chain
  * amounts with 18 decimals; the rest stays on dec_t. 24 bytes, no padding.
  * The functions are those of dec_t, with the same error codes and rounding
- * modes. On values that fit in int64 they take the 64-bit paths of dec_t, at
- * mostly about 1.5 times its time (see README.md).
+ * modes. With values that fit in int64, mul, div and rescale take the 64-bit
+ * paths of dec_t, and most functions take about 1.5 times as long as those
+ * of dec_t (see README.md).
  * ====================================================================== */
 
 #define DEC128_MAX_SCALE    38

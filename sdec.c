@@ -206,40 +206,36 @@ int dec_make(dec_t *r, int64_t coef, int scale)
     return DEC_OK;
 }
 
-static int addsub_slow(dec_t *r, dec_t a, dec_t b, int sub)
+/* a.coef at `scale`, a.scale or more: |coef * 10^18| < 2^123 */
+static inline i128 scaled(dec_t a, int64_t scale)
 {
-    if (!scale_ok(a.scale) || !scale_ok(b.scale))
-        return DEC_EINVAL;
-
-    int64_t scale = a.scale > b.scale ? a.scale : b.scale;
-    int64_t x, y, v;
-    /* in 64 bits when it fits, which is the usual case */
-    if (!__builtin_mul_overflow(a.coef, (int64_t)pow10_u64[scale - a.scale], &x) &&
-        !__builtin_mul_overflow(b.coef, (int64_t)pow10_u64[scale - b.scale], &y) &&
-        !(sub ? __builtin_sub_overflow(x, y, &v) : __builtin_add_overflow(x, y, &v))) {
-        r->coef = v;
-        r->scale = scale;
-        return DEC_OK;
-    }
-    /* |coef * 10^18| < 2^123, so the sum cannot overflow int128 */
-    i128 X = (i128)a.coef * (int64_t)pow10_u64[scale - a.scale];
-    i128 Y = (i128)b.coef * (int64_t)pow10_u64[scale - b.scale];
-    i128 V = sub ? X - Y : X + Y;
-    if (V < INT64_MIN || V > INT64_MAX)
-        return DEC_EOVERFLOW;
-    r->coef = (int64_t)V;
-    r->scale = scale;
-    return DEC_OK;
+    return (i128)a.coef * (int64_t)pow10_u64[scale - a.scale];
 }
 
 int dec_add_slow(dec_t *r, dec_t a, dec_t b)
 {
-    return addsub_slow(r, a, b, 0);
+    if (!scale_ok(a.scale) || !scale_ok(b.scale))
+        return DEC_EINVAL;
+    int64_t scale = a.scale > b.scale ? a.scale : b.scale;
+    i128 v = scaled(a, scale) + scaled(b, scale);
+    if (v < INT64_MIN || v > INT64_MAX)
+        return DEC_EOVERFLOW;
+    r->coef = (int64_t)v;
+    r->scale = scale;
+    return DEC_OK;
 }
 
 int dec_sub_slow(dec_t *r, dec_t a, dec_t b)
 {
-    return addsub_slow(r, a, b, 1);
+    if (!scale_ok(a.scale) || !scale_ok(b.scale))
+        return DEC_EINVAL;
+    int64_t scale = a.scale > b.scale ? a.scale : b.scale;
+    i128 v = scaled(a, scale) - scaled(b, scale);
+    if (v < INT64_MIN || v > INT64_MAX)
+        return DEC_EOVERFLOW;
+    r->coef = (int64_t)v;
+    r->scale = scale;
+    return DEC_OK;
 }
 
 int dec_cmp_slow(dec_t a, dec_t b)
@@ -258,8 +254,7 @@ int dec_cmp_slow(dec_t a, dec_t b)
         return (a.coef > b.coef) - (a.coef < b.coef);
 
     int64_t scale = a.scale > b.scale ? a.scale : b.scale;
-    i128 x = (i128)a.coef * (int64_t)pow10_u64[scale - a.scale];
-    i128 y = (i128)b.coef * (int64_t)pow10_u64[scale - b.scale];
+    i128 x = scaled(a, scale), y = scaled(b, scale);
     return (x > y) - (x < y);
 }
 
@@ -883,57 +878,44 @@ int dec128_to_dec(dec_t *r, dec128_t a)
     return DEC_OK;
 }
 
-/* a * 10^k as a 256-bit two's complement (hi:lo) */
-static inline void scaled256(i128 v, int k, u128 *hi, u128 *lo)
+/* a.coef at `scale`, a.scale or more, as a 256-bit two's complement (hi:lo) */
+static inline void scaled256(dec128_t a, int64_t scale, u128 *hi, u128 *lo)
 {
-    umul256(mag128(v), pow10_128[k], hi, lo);
-    if (v < 0) {
+    umul256(mag128(a.coef), pow10_128[scale - a.scale], hi, lo);
+    if (a.coef < 0) {
         *lo = ~*lo + 1;
         *hi = ~*hi + (*lo == 0);
     }
 }
 
-static int addsub128_slow(dec128_t *r, dec128_t a, dec128_t b, int sub)
+int dec128_add_slow(dec128_t *r, dec128_t a, dec128_t b)
 {
     if (!scale128_ok(a.scale) || !scale128_ok(b.scale))
         return DEC_EINVAL;
     int64_t scale = a.scale > b.scale ? a.scale : b.scale;
-    int ka = (int)(scale - a.scale), kb = (int)(scale - b.scale);
-    i128 x, y, v;
-    if (fits64(a.coef) && fits64(b.coef) && ka <= 18 && kb <= 18) {
-        /* each below 2^123: the sum cannot overflow */
-        x = (i128)(int64_t)a.coef * (int64_t)pow10_u64[ka];
-        y = (i128)(int64_t)b.coef * (int64_t)pow10_u64[kb];
-        v = sub ? x - y : x + y;
-    } else if (!__builtin_mul_overflow(a.coef, (i128)pow10_128[ka], &x) &&
-               !__builtin_mul_overflow(b.coef, (i128)pow10_128[kb], &y) &&
-               !(sub ? __builtin_sub_overflow(x, y, &v) : __builtin_add_overflow(x, y, &v))) {
-        /* in 128 bits */
-    } else {
-        u128 xh, xl, yh, yl;
-        scaled256(a.coef, ka, &xh, &xl);
-        scaled256(b.coef, kb, &yh, &yl);
-        if (sub) {
-            yl = ~yl + 1;
-            yh = ~yh + (yl == 0);
-        }
-        u128 sl = xl + yl, sh = xh + yh + (sl < xl);
-        if (sh != ((i128)sl < 0 ? ~(u128)0 : 0))
-            return DEC_EOVERFLOW;           /* not the sign extension of sl */
-        v = (i128)sl;
-    }
-    set128(r, v, scale);
+    u128 xh, xl, yh, yl;
+    scaled256(a, scale, &xh, &xl);
+    scaled256(b, scale, &yh, &yl);
+    u128 lo = xl + yl, hi = xh + yh + (lo < xl);
+    if (hi != ((i128)lo < 0 ? ~(u128)0 : 0))
+        return DEC_EOVERFLOW;               /* not the sign extension of lo */
+    set128(r, (i128)lo, scale);
     return DEC_OK;
-}
-
-int dec128_add_slow(dec128_t *r, dec128_t a, dec128_t b)
-{
-    return addsub128_slow(r, a, b, 0);
 }
 
 int dec128_sub_slow(dec128_t *r, dec128_t a, dec128_t b)
 {
-    return addsub128_slow(r, a, b, 1);
+    if (!scale128_ok(a.scale) || !scale128_ok(b.scale))
+        return DEC_EINVAL;
+    int64_t scale = a.scale > b.scale ? a.scale : b.scale;
+    u128 xh, xl, yh, yl;
+    scaled256(a, scale, &xh, &xl);
+    scaled256(b, scale, &yh, &yl);
+    u128 lo = xl - yl, hi = xh - yh - (xl < yl);
+    if (hi != ((i128)lo < 0 ? ~(u128)0 : 0))
+        return DEC_EOVERFLOW;               /* not the sign extension of lo */
+    set128(r, (i128)lo, scale);
+    return DEC_OK;
 }
 
 int dec128_cmp_slow(dec128_t a, dec128_t b)

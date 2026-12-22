@@ -49,7 +49,7 @@ The same on `__int128`, scale 0..38, for the few places that need it; the rest s
 - **24 bytes**: `{__int128 coef; int64_t scale;}`, 8-byte aligned, not the 16 of a plain `__int128`. So there is no padding and every byte is defined, as with `dec_t`, and it can live in memory from any allocator that aligns to 8.
 - **The same functions**, `dec128_` in place of `dec_`, with the same error codes, rounding modes and rules: `dec128_add`, `dec128_mul`, `dec128_from_str`, `dec128_str` and so on. `DEC128_INIT(coef, scale)`, `DEC128_STR_SIZE` (48).
 - **Conversions:** `dec128_from_dec(a)` is exact; `dec128_to_dec(&r, a)` fails with `DEC_EINVAL` for a scale past 18 and `DEC_EOVERFLOW` for a coef past int64 (rescale first).
-- **Speed:** values that fit in int64 take the 64-bit paths of `dec_t`, at mostly about 1.5 times its time (add and sub with different scales: about 4 with GCC 13 and 14, about 2 with older GCC and clang); larger ones take 128- and 256-bit arithmetic, still 2 to 13 times faster than mpdecimal (see Performance). On hot paths, keep `dec_t`.
+- **Speed:** with values that fit in int64, `mul`, `div` and `rescale` take the 64-bit paths of `dec_t`, and functions take up to 2.3 times as long as those of `dec_t` (mostly about 1.5); larger values take 128- and 256-bit arithmetic, still 2 to 13 times faster than mpdecimal (see Performance). On hot paths, keep `dec_t`.
 
 ```c
 dec128_t amount, price, quote;
@@ -145,7 +145,7 @@ Values that fit in int64:
 |---|---|---|---|
 | add, same scale | 1.0 | 1.2 | 13.5 |
 | cmp, same scale | 1.1 | 1.5 | 3.8 |
-| add, scales 2 and 6 | 2.6 | 11.0 | 21.6 |
+| add, scales 2 and 6 | 3.1 | 7.0 | 21.6 |
 | mul price(2) × amount(6) → 8, exact | 3.3 | 6.2 | 12.6 |
 | mul quote(8) × rate(4) → 8, UP | 5.1 | 7.2 | 38.3 |
 | mul price(2) × amount(6) → 4, HALF_EVEN | 5.1 | 7.0 | 37.8 |
