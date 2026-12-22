@@ -23,13 +23,24 @@ static const uint64_t pow10_u64[20] = {
     1000000000000000000ULL, 10000000000000000000ULL,
 };
 
-/* 10^k, k in 0..36 */
-static inline u128 pow10_u128(int k)
-{
-    if (k <= 19)
-        return pow10_u64[k];
-    return (u128)pow10_u64[k - 18] * pow10_u64[18];
-}
+#define P19 10000000000000000000ULL
+
+/* 10^0 .. 10^38 */
+static const u128 pow10_128[39] = {
+    (u128)1ULL, (u128)10ULL, (u128)100ULL,
+    (u128)1000ULL, (u128)10000ULL, (u128)100000ULL,
+    (u128)1000000ULL, (u128)10000000ULL, (u128)100000000ULL,
+    (u128)1000000000ULL, (u128)10000000000ULL, (u128)100000000000ULL,
+    (u128)1000000000000ULL, (u128)10000000000000ULL, (u128)100000000000000ULL,
+    (u128)1000000000000000ULL, (u128)10000000000000000ULL, (u128)100000000000000000ULL,
+    (u128)1000000000000000000ULL, (u128)10000000000000000000ULL, (u128)P19 * 10ULL,
+    (u128)P19 * 100ULL, (u128)P19 * 1000ULL, (u128)P19 * 10000ULL,
+    (u128)P19 * 100000ULL, (u128)P19 * 1000000ULL, (u128)P19 * 10000000ULL,
+    (u128)P19 * 100000000ULL, (u128)P19 * 1000000000ULL, (u128)P19 * 10000000000ULL,
+    (u128)P19 * 100000000000ULL, (u128)P19 * 1000000000000ULL, (u128)P19 * 10000000000000ULL,
+    (u128)P19 * 100000000000000ULL, (u128)P19 * 1000000000000000ULL, (u128)P19 * 10000000000000000ULL,
+    (u128)P19 * 100000000000000000ULL, (u128)P19 * 1000000000000000000ULL, (u128)P19 * 10000000000000000000ULL,
+};
 
 static inline int scale_ok(int64_t scale)
 {
@@ -127,6 +138,24 @@ static inline int round_up128(u128 q, u128 rem, u128 d, int round)
         return rem >= rest;
     case DEC_ROUND_HALF_EVEN:
         return rem > rest || (rem == rest && (q & 1));
+    default:
+        return 0;
+    }
+}
+
+/*
+ * The same for decimals dropped from a string, not all zeros: the first one,
+ * whether any after it is not 0, and whether the last digit kept is odd.
+ */
+static inline int round_up_dropped(int first, int sticky, int odd, int round)
+{
+    switch (round) {
+    case DEC_ROUND_UP:
+        return 1;
+    case DEC_ROUND_HALF_UP:
+        return first >= 5;
+    case DEC_ROUND_HALF_EVEN:
+        return first > 5 || (first == 5 && (sticky || odd));
     default:
         return 0;
     }
@@ -292,9 +321,9 @@ int dec_mul(dec_t *r, dec_t a, dec_t b, int scale, int round)
     if (k >= 0) {
         int neg = (a.coef < 0) != (b.coef < 0);
         u128 un = n < 0 ? -(u128)n : (u128)n;
-        rc = divround_mag(&c, un, pow10_u128(k), neg, round);
+        rc = divround_mag(&c, un, pow10_128[k], neg, round);
     } else {
-        if (__builtin_mul_overflow(n, (i128)pow10_u128(-k), &n) || n < INT64_MIN || n > INT64_MAX)
+        if (__builtin_mul_overflow(n, (i128)pow10_128[-k], &n) || n < INT64_MIN || n > INT64_MAX)
             return DEC_EOVERFLOW;
         c = (int64_t)n;
         rc = DEC_OK;
@@ -337,7 +366,7 @@ int dec_div(dec_t *r, dec_t a, dec_t b, int scale, int round)
     u128 ud = mag64(b.coef);
     if (k > 0) {
         /* if this overflows 128 bits the quotient cannot fit in int64 */
-        if (__builtin_mul_overflow(un, pow10_u128(k), &un))
+        if (__builtin_mul_overflow(un, pow10_128[k], &un))
             return DEC_EOVERFLOW;
     } else if (k < 0) {
         ud *= pow10_u64[-k];                /* |coef| * 10^18 fits */
@@ -449,11 +478,8 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
     if (p < end && *p == '.') {
         for (p++; p < end; p++) {
             unsigned d = (unsigned)(unsigned char)*p - '0';
-            if (d > 9) {
-                if (*p == '.')
-                    return dec_from_exp(r, s, len, scale, round, DEC_EINVAL);   /* a second dot */
+            if (d > 9)
                 break;
-            }
             ndigits++;
             if (nfrac == scale) {
                 if (first < 0)
@@ -478,14 +504,7 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
             return DEC_EOVERFLOW;
     } else if (first > 0 || sticky) {
         inexact = 1;
-        int up;
-        switch (round) {
-        case DEC_ROUND_UP:        up = first > 0 || sticky; break;
-        case DEC_ROUND_HALF_UP:   up = first >= 5; break;
-        case DEC_ROUND_HALF_EVEN: up = first > 5 || (first == 5 && (sticky || (v & 1))); break;
-        default:                  up = 0; break;
-        }
-        if (up && __builtin_add_overflow(v, 1, &v))
+        if (round_up_dropped(first, sticky, v & 1, round) && __builtin_add_overflow(v, 1, &v))
             return DEC_EOVERFLOW;
     }
 
@@ -661,25 +680,6 @@ const char *dec_strerror(int err)
  * dec128_t: the same on __int128, scale 0..38
  * ====================================================================== */
 
-#define P19 10000000000000000000ULL
-
-/* 10^0 .. 10^38 */
-static const u128 pow10_128[39] = {
-    (u128)1ULL, (u128)10ULL, (u128)100ULL,
-    (u128)1000ULL, (u128)10000ULL, (u128)100000ULL,
-    (u128)1000000ULL, (u128)10000000ULL, (u128)100000000ULL,
-    (u128)1000000000ULL, (u128)10000000000ULL, (u128)100000000000ULL,
-    (u128)1000000000000ULL, (u128)10000000000000ULL, (u128)100000000000000ULL,
-    (u128)1000000000000000ULL, (u128)10000000000000000ULL, (u128)100000000000000000ULL,
-    (u128)1000000000000000000ULL, (u128)10000000000000000000ULL, (u128)P19 * 10ULL,
-    (u128)P19 * 100ULL, (u128)P19 * 1000ULL, (u128)P19 * 10000ULL,
-    (u128)P19 * 100000ULL, (u128)P19 * 1000000ULL, (u128)P19 * 10000000ULL,
-    (u128)P19 * 100000000ULL, (u128)P19 * 1000000000ULL, (u128)P19 * 10000000000ULL,
-    (u128)P19 * 100000000000ULL, (u128)P19 * 1000000000000ULL, (u128)P19 * 10000000000000ULL,
-    (u128)P19 * 100000000000000ULL, (u128)P19 * 1000000000000000ULL, (u128)P19 * 10000000000000000ULL,
-    (u128)P19 * 100000000000000000ULL, (u128)P19 * 1000000000000000000ULL, (u128)P19 * 10000000000000000000ULL,
-};
-
 static inline int scale128_ok(int64_t scale)
 {
     return scale >= 0 && scale <= DEC128_MAX_SCALE;
@@ -834,12 +834,9 @@ static int divround_pow10_big(i128 *r, u128 nh, u128 nl, int k, int neg, int rou
         if (round == DEC_ROUND_UP) {
             up = 1;
         } else {
-            /* 2R against D2 * P: 2R = (2 * r2 + c) * P + low, low < P */
-            u128 tr1 = 2 * r1;
-            u128 c = tr1 >= P;
-            u128 low = tr1 - c * P;
-            u128 top = 2 * r2 + c;
-            int cmp = top > D2 ? 1 : top < D2 ? -1 : low > 0;
+            /* 10^k / 2 = (D2 / 2) * P, as D2 is even */
+            u128 half = D2 / 2;
+            int cmp = r2 > half ? 1 : r2 < half ? -1 : r1 != 0;
             up = cmp > 0 || (cmp == 0 && (round == DEC_ROUND_HALF_UP || (q & 1)));
         }
     }
@@ -927,15 +924,9 @@ int dec128_cmp_slow(dec128_t a, dec128_t b)
     if (sa != sb)
         return (sa > sb) - (sa < sb);
     int64_t scale = a.scale > b.scale ? a.scale : b.scale;
-    int ka = (int)(scale - a.scale), kb = (int)(scale - b.scale);
-    if (fits64(a.coef) && fits64(b.coef) && ka <= 18 && kb <= 18) {
-        i128 x = (i128)(int64_t)a.coef * (int64_t)pow10_u64[ka];
-        i128 y = (i128)(int64_t)b.coef * (int64_t)pow10_u64[kb];
-        return (x > y) - (x < y);
-    }
     u128 xh, xl, yh, yl;
-    umul256(mag128(a.coef), pow10_128[ka], &xh, &xl);
-    umul256(mag128(b.coef), pow10_128[kb], &yh, &yl);
+    umul256(mag128(a.coef), pow10_128[scale - a.scale], &xh, &xl);
+    umul256(mag128(b.coef), pow10_128[scale - b.scale], &yh, &yl);
     int c = xh != yh ? (xh > yh ? 1 : -1) : (xl > yl) - (xl < yl);
     return sa < 0 ? -c : c;
 }
@@ -1155,14 +1146,7 @@ static int parse_exp(const char *s, size_t len, int scale, int round, int *neg, 
             return DEC_EOVERFLOW;
     } else if (first > 0 || sticky) {
         inexact = 1;
-        int up;
-        switch (round) {
-        case DEC_ROUND_UP:        up = 1; break;
-        case DEC_ROUND_HALF_UP:   up = first >= 5; break;
-        case DEC_ROUND_HALF_EVEN: up = first > 5 || (first == 5 && (sticky || (v & 1))); break;
-        default:                  up = 0; break;
-        }
-        if (up && __builtin_add_overflow(v, (u128)1, &v))
+        if (round_up_dropped(first, sticky, v & 1, round) && __builtin_add_overflow(v, 1, &v))
             return DEC_EOVERFLOW;
     }
     *mag = v;
@@ -1298,14 +1282,7 @@ int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int roun
             return DEC_EOVERFLOW;
     } else if (first > 0 || sticky) {
         inexact = 1;
-        int up;
-        switch (round) {
-        case DEC_ROUND_UP:        up = 1; break;
-        case DEC_ROUND_HALF_UP:   up = first >= 5; break;
-        case DEC_ROUND_HALF_EVEN: up = first > 5 || (first == 5 && (sticky || (v & 1))); break;
-        default:                  up = 0; break;
-        }
-        if (up && __builtin_add_overflow(v, (u128)1, &v))
+        if (round_up_dropped(first, sticky, v & 1, round) && __builtin_add_overflow(v, 1, &v))
             return DEC_EOVERFLOW;
     }
 

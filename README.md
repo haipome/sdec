@@ -186,7 +186,7 @@ The mpdecimal values are allocated once and reused, so most of its loops do not 
 | operations | add, sub, mul, div, rescale, cmp | also sqrt, exp, ln, log10, pow, fma, ... |
 | rounding modes | 4 | 8 |
 | errors | return codes | status flags, signals, traps |
-| code | ~1,750 lines | ~20,000 lines |
+| code | ~1,700 lines | ~20,000 lines |
 | license | MIT | BSD-2-Clause |
 
 **sdec fits** where every amount has a precision fixed in advance and the values stay within int64 (`dec_t`) or int128 (`dec128_t`): exchange matching and settlement, balances and ledgers, order books, risk checks, on-chain amounts; hot paths where nanoseconds matter; values kept in structs, shared memory or messages as is.
