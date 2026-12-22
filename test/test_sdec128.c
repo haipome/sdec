@@ -59,7 +59,7 @@ static int is_untouched(dec128_t r)
 
 static void test_basics(void)
 {
-    CHECK(sizeof(dec128_t) == 32);
+    CHECK(sizeof(dec128_t) == 24);
     CHECK(_Alignof(dec128_t) == 8);
 
     /* at an address that is 8-byte aligned and no more */
@@ -95,7 +95,7 @@ static void test_basics(void)
     /* to and from dec_t */
     dec_t a = DEC_INIT(-150, 2), b;
     x = dec128_from_dec(a);
-    CHECK(x.coef == -150 && x.scale == 2 && x.reserved == 0);
+    CHECK(x.coef == -150 && x.scale == 2);
     CHECK(dec128_to_dec(&b, d("-9223372036854775.808")) == DEC_OK);
     CHECK(b.coef == INT64_MIN && b.scale == 3);
     b = (dec_t)DEC_INIT(111, 7);
@@ -425,13 +425,12 @@ static void test_edges(void)
     CHECK(dec128_from_str_auto(&r, s) == DEC_EPRECISION);
     free(s);
 
-    /* normalize: reserved back to 0 whatever came in */
-    dec128_t g = { 150, 2, 12345 };
+    dec128_t g = { 150, 2 };
     dec128_t z = dec128_normalize(g);
-    CHECK(z.coef == 15 && z.scale == 1 && z.reserved == 0);
+    CHECK(z.coef == 15 && z.scale == 1);
     g.coef = 0;
     z = dec128_normalize(g);
-    CHECK(z.scale == 0 && z.reserved == 0);
+    CHECK(z.scale == 0);
 }
 
 /* on values that fit in int64, dec128_t answers as dec_t does */

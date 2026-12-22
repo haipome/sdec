@@ -46,10 +46,10 @@ The same on `__int128`, scale 0..38, for the few places that need it; the rest s
 | 18 | 1.70 × 10^20 | on-chain amounts (ETH and most ERC-20 tokens have 18 decimals) |
 | 38 | 1.70 | |
 
-- **32 bytes**: `{__int128 coef; int64_t scale; int64_t reserved;}`. `reserved` is always 0, so that every byte is defined, as with `dec_t`. 8-byte aligned, not the 16 of a plain `__int128`, so it can live in memory from any allocator that aligns to 8.
+- **24 bytes**: `{__int128 coef; int64_t scale;}`, 8-byte aligned, not the 16 of a plain `__int128`. So there is no padding and every byte is defined, as with `dec_t`, and it can live in memory from any allocator that aligns to 8.
 - **The same functions**, `dec128_` in place of `dec_`, with the same error codes, rounding modes and rules: `dec128_add`, `dec128_mul`, `dec128_from_str`, `dec128_str` and so on. `DEC128_INIT(coef, scale)`, `DEC128_STR_SIZE` (48).
 - **Conversions:** `dec128_from_dec(a)` is exact; `dec128_to_dec(&r, a)` fails with `DEC_EINVAL` for a scale past 18 and `DEC_EOVERFLOW` for a coef past int64 (rescale first).
-- **Speed:** values that fit in int64 take the 64-bit paths of `dec_t`, at 1.1 to 2.4 times its time (mostly about 1.5); larger ones take 128- and 256-bit arithmetic, still 2 to 11 times faster than mpdecimal (see Performance). On hot paths, keep `dec_t`.
+- **Speed:** values that fit in int64 take the 64-bit paths of `dec_t`, at up to 2.3 times its time (mostly about 1.5); larger ones take 128- and 256-bit arithmetic, still 2 to 13 times faster than mpdecimal (see Performance). On hot paths, keep `dec_t`.
 
 ```c
 dec128_t amount, price, quote;
@@ -137,39 +137,39 @@ make bench
 
 ## Performance
 
-`make bench` and `make bench-mpdec` (needs libmpdec) run the same operations on the same data. Intel Xeon 2.30GHz cloud VM, GCC 13 -O2, mpdecimal 4.0.1; best of 5 runs, ns per operation.
+`make bench` and `make bench-mpdec` (needs libmpdec) run the same operations on the same data. Intel Xeon 2.10GHz cloud VM, GCC 13 -O2, mpdecimal 4.0.1; ns per operation, the fastest of 46 short runs of each, taken in turn.
 
 Values that fit in int64:
 
 | operation | dec_t | dec128_t | mpdecimal |
 |---|---|---|---|
-| add, same scale | 0.9 | 1.6 | 11.5 |
-| cmp, same scale | 0.9 | 1.6 | 3.5 |
-| add, scales 2 and 6 | 2.3 | 5.5 | 18.5 |
-| mul price(2) × amount(6) → 8, exact | 2.9 | 5.6 | 11.3 |
-| mul quote(8) × rate(4) → 8, UP | 4.5 | 6.5 | 33.0 |
-| mul price(2) × amount(6) → 4, HALF_EVEN | 4.5 | 6.4 | 32.4 |
-| div quote(8) / amount(6) → 2, DOWN | 4.4 | 6.1 | 78.7 |
-| div quote(8) / amount(6) → 8, DOWN | 7.2 | 11.3 | 79.7 |
-| rescale 8 → 2, DOWN | 2.8 | 4.5 | 14.2 |
-| rescale 2 → 8 | 1.5 | 3.2 | 8.8 |
-| to_str (8 decimals) | 13.0 | 14.2 | 32.8 |
-| from_str (8 decimals) | 21.7 | 19.4 | 49.4 |
+| add, same scale | 1.0 | 1.2 | 13.5 |
+| cmp, same scale | 1.1 | 1.5 | 3.8 |
+| add, scales 2 and 6 | 2.6 | 5.6 | 21.6 |
+| mul price(2) × amount(6) → 8, exact | 3.3 | 6.2 | 12.6 |
+| mul quote(8) × rate(4) → 8, UP | 5.1 | 7.2 | 38.3 |
+| mul price(2) × amount(6) → 4, HALF_EVEN | 5.1 | 7.0 | 37.8 |
+| div quote(8) / amount(6) → 2, DOWN | 4.8 | 6.6 | 97.5 |
+| div quote(8) / amount(6) → 8, DOWN | 8.3 | 12.8 | 97.9 |
+| rescale 8 → 2, DOWN | 3.2 | 5.1 | 16.1 |
+| rescale 2 → 8 | 1.6 | 3.6 | 10.5 |
+| to_str (8 decimals) | 15.7 | 16.3 | 39.9 |
+| from_str (8 decimals) | 26.3 | 22.8 | 69.5 |
 
 Values past int64, an amount with 18 decimals up to 10^6:
 
 | operation | dec128_t | mpdecimal |
 |---|---|---|
-| add amount(18) + amount(18) | 1.6 | 11.5 |
-| mul amount(18) × price(8) → 8, DOWN | 12.4 | 41.1 |
-| mul amount(18) × rate(18) → 18, UP | 14.9 | 41.0 |
-| div quote(8) / price(8) → 18, DOWN | 11.4 | 97.5 |
-| div quote(8) / amount(18) → 8, DOWN | 22.4 | 251.4 |
-| rescale 18 → 8, DOWN | 8.2 | 15.6 |
-| to_str (18 decimals) | 19.5 | 39.9 |
-| from_str (18 decimals) | 21.8 | 69.0 |
+| add amount(18) + amount(18) | 1.2 | 13.4 |
+| mul amount(18) × price(8) → 8, DOWN | 13.9 | 49.6 |
+| mul amount(18) × rate(18) → 18, UP | 17.0 | 47.6 |
+| div quote(8) / price(8) → 18, DOWN | 13.0 | 121.0 |
+| div quote(8) / amount(18) → 8, DOWN | 24.2 | 307.0 |
+| rescale 18 → 8, DOWN | 9.0 | 18.1 |
+| to_str (18 decimals) | 23.0 | 47.3 |
+| from_str (18 decimals) | 25.1 | 90.1 |
 
-The mpdecimal values are allocated once and reused, so most of its loops do not allocate; a new `mpd_t` for each result (`mpd_qnew`/`mpd_del`) adds about 15 ns. Its rounding to a scale is a `mpd_qrescale` after the operation, as `quantize()` in Python. All three give the same results.
+The mpdecimal values are allocated once and reused, so most of its loops do not allocate; a new `mpd_t` for each result (`mpd_qnew`/`mpd_del`) adds about 18 ns. Its rounding to a scale is a `mpd_qrescale` after the operation, as `quantize()` in Python. All three give the same results.
 
 ## sdec or mpdecimal
 
@@ -177,7 +177,7 @@ The mpdecimal values are allocated once and reused, so most of its loops do not 
 
 | | sdec (`dec_t`, `dec128_t`) | mpdecimal |
 |---|---|---|
-| value | 16 or 32 bytes, inline, no pointer | 48-byte `mpd_t` + coefficient on the heap (16 bytes up to 38 digits) |
+| value | 16 or 24 bytes, inline, no pointer | 48-byte `mpd_t` + coefficient on the heap (16 bytes up to 38 digits) |
 | copy, store, send | `memcpy`, as is | through its API or a string |
 | allocation | never | on create and when a result grows (static storage possible) |
 | digits | up to 18–19 (`dec_t`), 38–39 (`dec128_t`) | up to 999,999,999,999,999,999 (set by the context) |

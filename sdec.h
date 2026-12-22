@@ -197,11 +197,10 @@ static inline int dec_cmp(dec_t a, dec_t b)
  *
  * value = coef / 10^scale, scale in 0..38, coef in -2^127 .. 2^127 - 1
  * (about 1.7 * 10^38). For the few places that need it, such as on-chain
- * amounts with 18 decimals; the rest stays on dec_t. 32 bytes; `reserved`
- * is always 0, so that every byte is defined. The functions are those of dec_t, with
- * the same error codes and rounding modes. On values that fit in int64
- * they take the 64-bit paths of dec_t, at 1.1 to 2.4 times its time
- * (see README.md).
+ * amounts with 18 decimals; the rest stays on dec_t. 24 bytes, no padding.
+ * The functions are those of dec_t, with the same error codes and rounding
+ * modes. On values that fit in int64 they take the 64-bit paths of dec_t, at
+ * up to 2.3 times its time (see README.md).
  * ====================================================================== */
 
 #define DEC128_MAX_SCALE    38
@@ -210,24 +209,24 @@ static inline int dec_cmp(dec_t a, dec_t b)
 /*
  * __int128, without a warning under -Wpedantic, and 8-byte aligned: with the
  * 16 of a plain __int128, a dec128_t in memory from an allocator that aligns
- * to 8, or in a message buffer, would crash on an aligned SSE move.
+ * to 8, or in a message buffer, would crash on an aligned SSE move, and the
+ * struct would have 8 bytes of padding, with undefined content.
  */
 __extension__ typedef __int128 dec_int128 __attribute__((aligned(8)));
 
 typedef struct dec128_t {
     dec_int128 coef;
     int64_t scale;
-    int64_t reserved;               /* 0 */
 } dec128_t;
 
 #ifdef __cplusplus
-static_assert(sizeof(dec128_t) == 32, "dec128_t must be 32 bytes");
+static_assert(sizeof(dec128_t) == 24, "dec128_t must be 24 bytes");
 #else
-_Static_assert(sizeof(dec128_t) == 32, "dec128_t must be 32 bytes");
+_Static_assert(sizeof(dec128_t) == 24, "dec128_t must be 24 bytes");
 #endif
 
 /* static initializer: dec128_t wei = DEC128_INIT(1, 18); */
-#define DEC128_INIT(coef, scale) { (coef), (scale), 0 }
+#define DEC128_INIT(coef, scale) { (coef), (scale) }
 
 int dec128_make(dec128_t *r, dec_int128 coef, int scale);
 static inline int dec128_valid(dec128_t a) { return a.scale >= 0 && a.scale <= DEC128_MAX_SCALE; }
@@ -268,7 +267,6 @@ static inline int dec128_add(dec128_t *r, dec128_t a, dec128_t b)
         return DEC_EOVERFLOW;
     r->coef = c;
     r->scale = a.scale;
-    r->reserved = 0;
     return DEC_OK;
 }
 
@@ -281,7 +279,6 @@ static inline int dec128_sub(dec128_t *r, dec128_t a, dec128_t b)
         return DEC_EOVERFLOW;
     r->coef = c;
     r->scale = a.scale;
-    r->reserved = 0;
     return DEC_OK;
 }
 

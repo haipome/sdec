@@ -79,7 +79,7 @@ int main(int argc, char **argv)
 {
     long n = argc > 1 ? atol(argv[1]) : 1000000;
     for (long i = 0; i < n; i++) {
-        dec128_t a = { rv(), rscale(), 0 }, b = { rv(), rscale(), 0 }, r = DEC128_INIT(111, 7);
+        dec128_t a = { rv(), rscale() }, b = { rv(), rscale() }, r = DEC128_INIT(111, 7);
         if (rnd() % 8)
             a.scale = rnd() % 39, b.scale = rnd() % 39;
         if (rnd() % 4 == 0)

@@ -852,12 +852,10 @@ static int divround_pow10_big(i128 *r, u128 nh, u128 nl, int k, int neg, int rou
     return set_signed128(r, q, neg);
 }
 
-/* every field, reserved included: no byte of the result is left undefined */
 static inline void set128(dec128_t *r, i128 coef, int64_t scale)
 {
     r->coef = coef;
     r->scale = scale;
-    r->reserved = 0;
 }
 
 int dec128_make(dec128_t *r, dec_int128 coef, int scale)
@@ -870,7 +868,7 @@ int dec128_make(dec128_t *r, dec_int128 coef, int scale)
 
 dec128_t dec128_from_dec(dec_t a)
 {
-    dec128_t r = { a.coef, a.scale, 0 };
+    dec128_t r = { a.coef, a.scale };
     return r;
 }
 
@@ -895,26 +893,31 @@ static inline void scaled256(i128 v, int k, u128 *hi, u128 *lo)
     }
 }
 
-static int addsub128_slow(dec128_t *r, dec128_t a, dec128_t b, int sub)
+/*
+ * The fields one by one, not the structs: a caller stores a dec128_t on the
+ * stack 8 bytes at a time, and GCC would read coef back in one 16-byte move,
+ * which has to wait for both stores: add took twice as long that way.
+ */
+static int addsub128_slow(dec128_t *r, i128 ac, int64_t as, i128 bc, int64_t bs, int sub)
 {
-    if (!scale128_ok(a.scale) || !scale128_ok(b.scale))
+    if (!scale128_ok(as) || !scale128_ok(bs))
         return DEC_EINVAL;
-    int64_t scale = a.scale > b.scale ? a.scale : b.scale;
-    int ka = (int)(scale - a.scale), kb = (int)(scale - b.scale);
+    int64_t scale = as > bs ? as : bs;
+    int ka = (int)(scale - as), kb = (int)(scale - bs);
     i128 x, y, v;
-    if (fits64(a.coef) && fits64(b.coef) && ka <= 18 && kb <= 18) {
+    if (fits64(ac) && fits64(bc) && ka <= 18 && kb <= 18) {
         /* each below 2^123: the sum cannot overflow */
-        x = (i128)(int64_t)a.coef * (int64_t)pow10_u64[ka];
-        y = (i128)(int64_t)b.coef * (int64_t)pow10_u64[kb];
+        x = (i128)(int64_t)ac * (int64_t)pow10_u64[ka];
+        y = (i128)(int64_t)bc * (int64_t)pow10_u64[kb];
         v = sub ? x - y : x + y;
-    } else if (!__builtin_mul_overflow(a.coef, (i128)pow10_128[ka], &x) &&
-               !__builtin_mul_overflow(b.coef, (i128)pow10_128[kb], &y) &&
+    } else if (!__builtin_mul_overflow(ac, (i128)pow10_128[ka], &x) &&
+               !__builtin_mul_overflow(bc, (i128)pow10_128[kb], &y) &&
                !(sub ? __builtin_sub_overflow(x, y, &v) : __builtin_add_overflow(x, y, &v))) {
         /* in 128 bits */
     } else {
         u128 xh, xl, yh, yl;
-        scaled256(a.coef, ka, &xh, &xl);
-        scaled256(b.coef, kb, &yh, &yl);
+        scaled256(ac, ka, &xh, &xl);
+        scaled256(bc, kb, &yh, &yl);
         if (sub) {
             yl = ~yl + 1;
             yh = ~yh + (yl == 0);
@@ -930,12 +933,12 @@ static int addsub128_slow(dec128_t *r, dec128_t a, dec128_t b, int sub)
 
 int dec128_add_slow(dec128_t *r, dec128_t a, dec128_t b)
 {
-    return addsub128_slow(r, a, b, 0);
+    return addsub128_slow(r, a.coef, a.scale, b.coef, b.scale, 0);
 }
 
 int dec128_sub_slow(dec128_t *r, dec128_t a, dec128_t b)
 {
-    return addsub128_slow(r, a, b, 1);
+    return addsub128_slow(r, a.coef, a.scale, b.coef, b.scale, 1);
 }
 
 int dec128_cmp_slow(dec128_t a, dec128_t b)
@@ -1083,7 +1086,6 @@ int dec128_rescale(dec128_t *r, dec128_t a, int scale, int round)
 
 dec128_t dec128_normalize(dec128_t a)
 {
-    a.reserved = 0;
     if (a.coef == 0) {
         a.scale = 0;
         return a;
