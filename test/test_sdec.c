@@ -435,6 +435,11 @@ static void test_edges(void)
     dec_t bad = DEC_INIT(1, 40);
     CHECK(dec_add(&r, d("1.00"), bad) == DEC_EINVAL);
     CHECK(dec_sub(&r, bad, d("1.00")) == DEC_EINVAL);
+    CHECK(dec_sub(&r, d("1.00"), bad) == DEC_EINVAL);
+
+    /* a quotient of 2^64 - 1 and a remainder: rounding it up must not wrap to 0 */
+    for (int m = DEC_ROUND_DOWN; m <= DEC_ROUND_HALF_EVEN; m++)
+        CHECK(dec_div(&r, d("2398076729582241710"), d("13"), 2, m) == DEC_EOVERFLOW);
     CHECK(is_untouched(r));
 
     /* exponents far past the digits of a long string: no cap may change the result */
@@ -529,6 +534,8 @@ static void test_to_str(void)
     char small[5];
     CHECK(dec_to_str(small, sizeof(small), d("1.50"), false) == 4);
     CHECK(dec_to_str(small, 4, d("1.50"), false) == DEC_ESIZE);
+    CHECK(dec_to_str(buf, sizeof(buf), (dec_t)DEC_INIT(1, 19), false) == DEC_EINVAL);
+    CHECK(dec_to_str(buf, sizeof(buf), (dec_t)DEC_INIT(1, -1), true) == DEC_EINVAL);
 
     /* trim: trailing zeros and a bare dot dropped; the size needed is the trimmed one */
     CHECK(dec_to_str(buf, sizeof(buf), d("1.5000"), true) == 3);

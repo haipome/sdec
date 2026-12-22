@@ -128,6 +128,9 @@ static void test_add_cmp(void)
     CHECK(dec128_sub(&r, min, d("1")) == DEC_EOVERFLOW);
     CHECK(dec128_add(&r, max, d("0.1")) == DEC_EOVERFLOW);
     CHECK(dec128_add(&r, d("1"), (dec128_t)DEC128_INIT(1, 39)) == DEC_EINVAL);
+    CHECK(dec128_add(&r, (dec128_t)DEC128_INIT(1, -1), d("1")) == DEC_EINVAL);
+    CHECK(dec128_sub(&r, d("1"), (dec128_t)DEC128_INIT(1, 39)) == DEC_EINVAL);
+    CHECK(dec128_sub(&r, (dec128_t)DEC128_INIT(1, -1), d("1")) == DEC_EINVAL);
     CHECK(is_untouched(r));
 
     CHECK(dec128_cmp(d("1.5"), d("1.50000000000000000000000000000000000000")) == 0);
@@ -408,6 +411,10 @@ static void test_edges(void)
 
     CHECK(dec128_from_strn(&r, NULL, 0, 2, DEC_ROUND_DOWN) == DEC_EINVAL);
     CHECK(dec128_from_strn_auto(&r, NULL, 0) == DEC_EINVAL);
+
+    /* a quotient of 2^128 - 1 and a remainder: rounding it up must not wrap to 0 */
+    for (int m = DEC_ROUND_DOWN; m <= DEC_ROUND_HALF_EVEN; m++)
+        CHECK(dec128_div(&r, d("30625413022884461711703714668859139031"), d("9"), 2, m) == DEC_EOVERFLOW);
 
     /* rounding up past 2^128 - 1 must not wrap to 0, with an exponent too */
     CHECK(dec128_from_str(&r, "340282366920938463463374607431768211455.5e0", 0, DEC_ROUND_UP) == DEC_EOVERFLOW);

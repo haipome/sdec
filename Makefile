@@ -22,6 +22,10 @@ ifneq ($(CLANG),)
 TESTS   += test/test_sdec_clang test/test_sdec128_clang
 endif
 
+# TSan cannot map its memory with the 32 bits of address randomization of newer
+# kernels (vm.mmap_rnd_bits): run it without, where setarch may turn it off
+NORAND  := $(shell setarch $$(uname -m) -R true 2>/dev/null && echo setarch $$(uname -m) -R)
+
 .PHONY: all test pedantic bench bench-mpdec clean
 
 all: libsdec.a
@@ -37,7 +41,7 @@ test: $(TESTS) pedantic
 	./test/test_ref 3000000
 	./test/test_ref_plain 1000000
 	./test/test_str
-	./test/test_str_tsan
+	$(NORAND) ./test/test_str_tsan
 	./test/test_sdec128
 	./test/gen128 1000000 | python3 -I test/check128.py
 	./test/gen128_plain 300000 | python3 -I test/check128.py
