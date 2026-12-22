@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
-#define DEC_MUST_CHECK      /* timings: nothing here fails */
 #include "sdec.h"
 
 #define N 4096

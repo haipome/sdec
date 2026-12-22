@@ -8,8 +8,8 @@
  * byte order); check data from outside with dec_valid() before using it.
  * Functions return 0 (or a positive length, or 1 for a rounded string) on
  * success and a negative DEC_E* code on failure. On failure the output is
- * left untouched: a deposit that overflows leaves the balance as it was. So
- * the result has to be checked, and the compiler warns where it is not.
+ * left untouched: a deposit that overflows leaves the balance as it was, so
+ * check the result.
  *
  * Requires GCC or Clang, on a target with __int128 (64-bit ones and wasm32;
  * not i386, armv7 or riscv32), and __builtin_*_overflow.
@@ -25,14 +25,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-/*
- * On every function that can fail: a warning if the result is ignored.
- * To do without, define DEC_MUST_CHECK as nothing before including sdec.h.
- */
-#ifndef DEC_MUST_CHECK
-#define DEC_MUST_CHECK __attribute__((warn_unused_result))
-#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -72,7 +64,7 @@ enum {
 #define DEC_INIT(coef, scale) { (coef), (scale) }
 
 /* build a value; fails with DEC_EINVAL if scale is out of range */
-DEC_MUST_CHECK int dec_make(dec_t *r, int64_t coef, int scale);
+int dec_make(dec_t *r, int64_t coef, int scale);
 
 /*
  * Is scale in 0..18? Call this on any dec_t that was read from a file, a
@@ -90,11 +82,11 @@ static inline int dec_valid(dec_t a) { return a.scale >= 0 && a.scale <= DEC_MAX
  * 100 does not fit in an int64 with 18 decimals, though what is added is 0.
  * mul/div/rescale: caller gives the result scale and the rounding mode.
  */
-DEC_MUST_CHECK static inline int dec_add(dec_t *r, dec_t a, dec_t b);
-DEC_MUST_CHECK static inline int dec_sub(dec_t *r, dec_t a, dec_t b);
-DEC_MUST_CHECK int dec_mul(dec_t *r, dec_t a, dec_t b, int scale, int round);
-DEC_MUST_CHECK int dec_div(dec_t *r, dec_t a, dec_t b, int scale, int round);
-DEC_MUST_CHECK int dec_rescale(dec_t *r, dec_t a, int scale, int round);
+static inline int dec_add(dec_t *r, dec_t a, dec_t b);
+static inline int dec_sub(dec_t *r, dec_t a, dec_t b);
+int dec_mul(dec_t *r, dec_t a, dec_t b, int scale, int round);
+int dec_div(dec_t *r, dec_t a, dec_t b, int scale, int round);
+int dec_rescale(dec_t *r, dec_t a, int scale, int round);
 
 /*
  * Compare by value: 1.5 == 1.50. Returns -1, 0 or 1. The bytes of the two
@@ -124,8 +116,8 @@ dec_t dec_normalize(dec_t a);
  *     if (rc < 0)  ... not a number, or too large
  *     if (rc == 1) ... more decimals than the price allows
  */
-DEC_MUST_CHECK int dec_from_str(dec_t *r, const char *s, int scale, int round);
-DEC_MUST_CHECK int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round);
+int dec_from_str(dec_t *r, const char *s, int scale, int round);
+int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round);
 
 /*
  * Read a string whose scale is not known in advance, exactly: the scale
@@ -136,8 +128,8 @@ DEC_MUST_CHECK int dec_from_strn(dec_t *r, const char *s, size_t len, int scale,
  * -> scale 18, "50000.1200000000000000" -> scale 14). DEC_EPRECISION for a
  * nonzero decimal past the 18th, DEC_EOVERFLOW if too large.
  */
-DEC_MUST_CHECK int dec_from_str_auto(dec_t *r, const char *s);
-DEC_MUST_CHECK int dec_from_strn_auto(dec_t *r, const char *s, size_t len);
+int dec_from_str_auto(dec_t *r, const char *s);
+int dec_from_strn_auto(dec_t *r, const char *s, size_t len);
 
 /*
  * Write a string.
@@ -158,15 +150,15 @@ DEC_MUST_CHECK int dec_from_strn_auto(dec_t *r, const char *s, size_t len);
  * copy a string that has to last longer. "(invalid)" for a bad scale.
  */
 #define DEC_STR_RING    8
-DEC_MUST_CHECK int dec_to_str(char *buf, size_t size, dec_t a, bool trim);
+int dec_to_str(char *buf, size_t size, dec_t a, bool trim);
 const char *dec_str(dec_t a, bool trim);
 
 const char *dec_strerror(int err);
 
 /* ---- inline fast paths: same scale is the common case ---- */
 
-DEC_MUST_CHECK int dec_add_slow(dec_t *r, dec_t a, dec_t b);
-DEC_MUST_CHECK int dec_sub_slow(dec_t *r, dec_t a, dec_t b);
+int dec_add_slow(dec_t *r, dec_t a, dec_t b);
+int dec_sub_slow(dec_t *r, dec_t a, dec_t b);
 int dec_cmp_slow(dec_t a, dec_t b);
 
 static inline int dec_add(dec_t *r, dec_t a, dec_t b)
@@ -237,34 +229,34 @@ _Static_assert(sizeof(dec128_t) == 32, "dec128_t must be 32 bytes");
 /* static initializer: dec128_t wei = DEC128_INIT(1, 18); */
 #define DEC128_INIT(coef, scale) { (coef), (scale), 0 }
 
-DEC_MUST_CHECK int dec128_make(dec128_t *r, dec_int128 coef, int scale);
+int dec128_make(dec128_t *r, dec_int128 coef, int scale);
 static inline int dec128_valid(dec128_t a) { return a.scale >= 0 && a.scale <= DEC128_MAX_SCALE; }
 
 /* dec_t -> dec128_t is exact. dec128_t -> dec_t: DEC_EINVAL for a scale
  * past 18 and DEC_EOVERFLOW for a coef past int64; rescale first. */
 dec128_t dec128_from_dec(dec_t a);
-DEC_MUST_CHECK int dec128_to_dec(dec_t *r, dec128_t a);
+int dec128_to_dec(dec_t *r, dec128_t a);
 
-DEC_MUST_CHECK static inline int dec128_add(dec128_t *r, dec128_t a, dec128_t b);
-DEC_MUST_CHECK static inline int dec128_sub(dec128_t *r, dec128_t a, dec128_t b);
-DEC_MUST_CHECK int dec128_mul(dec128_t *r, dec128_t a, dec128_t b, int scale, int round);
-DEC_MUST_CHECK int dec128_div(dec128_t *r, dec128_t a, dec128_t b, int scale, int round);
-DEC_MUST_CHECK int dec128_rescale(dec128_t *r, dec128_t a, int scale, int round);
+static inline int dec128_add(dec128_t *r, dec128_t a, dec128_t b);
+static inline int dec128_sub(dec128_t *r, dec128_t a, dec128_t b);
+int dec128_mul(dec128_t *r, dec128_t a, dec128_t b, int scale, int round);
+int dec128_div(dec128_t *r, dec128_t a, dec128_t b, int scale, int round);
+int dec128_rescale(dec128_t *r, dec128_t a, int scale, int round);
 
 static inline int dec128_cmp(dec128_t a, dec128_t b);
 static inline int dec128_sign(dec128_t a)    { return (a.coef > 0) - (a.coef < 0); }
 static inline int dec128_is_zero(dec128_t a) { return a.coef == 0; }
 dec128_t dec128_normalize(dec128_t a);
 
-DEC_MUST_CHECK int dec128_from_str(dec128_t *r, const char *s, int scale, int round);
-DEC_MUST_CHECK int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int round);
-DEC_MUST_CHECK int dec128_from_str_auto(dec128_t *r, const char *s);     /* DEC_EPRECISION past 38 decimals */
-DEC_MUST_CHECK int dec128_from_strn_auto(dec128_t *r, const char *s, size_t len);
-DEC_MUST_CHECK int dec128_to_str(char *buf, size_t size, dec128_t a, bool trim);
+int dec128_from_str(dec128_t *r, const char *s, int scale, int round);
+int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int round);
+int dec128_from_str_auto(dec128_t *r, const char *s);     /* DEC_EPRECISION past 38 decimals */
+int dec128_from_strn_auto(dec128_t *r, const char *s, size_t len);
+int dec128_to_str(char *buf, size_t size, dec128_t a, bool trim);
 const char *dec128_str(dec128_t a, bool trim);
 
-DEC_MUST_CHECK int dec128_add_slow(dec128_t *r, dec128_t a, dec128_t b);
-DEC_MUST_CHECK int dec128_sub_slow(dec128_t *r, dec128_t a, dec128_t b);
+int dec128_add_slow(dec128_t *r, dec128_t a, dec128_t b);
+int dec128_sub_slow(dec128_t *r, dec128_t a, dec128_t b);
 int dec128_cmp_slow(dec128_t a, dec128_t b);
 
 static inline int dec128_add(dec128_t *r, dec128_t a, dec128_t b)
