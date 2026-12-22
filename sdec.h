@@ -200,7 +200,7 @@ static inline int dec_cmp(dec_t a, dec_t b)
  * amounts with 18 decimals; the rest stays on dec_t. 24 bytes, no padding.
  * The functions are those of dec_t, with the same error codes and rounding
  * modes. On values that fit in int64 they take the 64-bit paths of dec_t, at
- * up to 2.3 times its time (see README.md).
+ * mostly about 1.5 times its time (see README.md).
  * ====================================================================== */
 
 #define DEC128_MAX_SCALE    38
