@@ -364,6 +364,11 @@ static void test_from_str_exp(void)
     }
     CHECK(dec_from_strn(&r, "2.5e3xyz", 5, 0, DEC_ROUND_DOWN) == DEC_OK);
     CHECK(is(r, "2500"));
+    /* digits after the length are not part of the exponent */
+    CHECK(dec_from_strn(&r, "1e57", 3, 0, DEC_ROUND_DOWN) == DEC_OK);
+    CHECK(is(r, "100000"));
+    CHECK(dec_from_strn_auto(&r, "15e-23", 5) == DEC_OK);
+    CHECK(is(r, "0.15"));
 
     r = untouched;
     const char *bad[] = { "e5", "1e", "1e+", "1e-", "1e2.5", "1ee2", "1e2e3", "1.2.3e1", " 1e2", "1e 2", ".e1", "-e1", "1e+-2", "0x1e2" };
@@ -419,6 +424,9 @@ static void test_edges(void)
     /* NULL with no bytes is an empty string */
     CHECK(dec_from_strn(&r, NULL, 0, 2, DEC_ROUND_DOWN) == DEC_EINVAL);
     CHECK(dec_from_strn_auto(&r, NULL, 0) == DEC_EINVAL);
+
+    /* a zero with more decimals than the other side can take */
+    CHECK(dec_add(&r, d("100"), d("0.000000000000000000")) == DEC_EOVERFLOW);
 
     /* rounding up past 2^64 - 1 must not wrap to 0 */
     CHECK(dec_from_str(&r, "18446744073709551615.5", 0, DEC_ROUND_UP) == DEC_EOVERFLOW);

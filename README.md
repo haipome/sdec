@@ -4,21 +4,22 @@ sdec is a **s**imple **dec**imal: fixed-point on int64, in C. Two files (`sdec.h
 
 ```c
 dec_t price, amount, quote;
-dec_from_str(&price, "50000.12", 2, DEC_ROUND_DOWN);
-dec_from_str(&amount, "1.234567", 6, DEC_ROUND_DOWN);
-dec_mul(&quote, price, amount, 8, DEC_ROUND_DOWN);     /* 61728.49814804 */
-printf("quote %s\n", dec_str(quote, false));
+if (dec_from_str(&price, "50000.12", 2, DEC_ROUND_DOWN) < 0 ||
+    dec_from_str(&amount, "1.234567", 6, DEC_ROUND_DOWN) < 0 ||
+    dec_mul(&quote, price, amount, 8, DEC_ROUND_DOWN) < 0)
+    return -1;                                         /* a bad string, or too large */
+printf("quote %s\n", dec_str(quote, false));           /* 61728.49814804 */
 ```
 
 ## Design
 
 - **Value = `coef / 10^scale`**, `scale` in 0..18.
 - **Plain value type.** `dec_t` is two int64, 16 bytes, no pointers, no malloc. Copy it, embed it, store or send it as is (host byte order).
-- **Why `scale` is int64: alignment.** `coef` makes the struct 8-byte aligned, so a 32-bit `scale` would still take 16 bytes, 4 of them padding with undefined content. With int64 every byte is defined, so `memcmp`, hashing and storing raw bytes are safe.
-- **add/sub are exact**; the result scale is the larger of the two.
+- **Why `scale` is int64: alignment.** `coef` makes the struct 8-byte aligned, so a 32-bit `scale` would still take 16 bytes, 4 of them padding with undefined content. With int64 every byte is defined, so raw bytes can be stored, sent and hashed. Equal values can still have different bytes: 1.5 is `{15, 1}` and 1.50 is `{150, 2}`. Compare with `dec_cmp`, and `dec_normalize` first where the bytes matter, as in a hash key.
+- **add/sub are exact**; the result scale is the larger of the two, and the result has to fit at that scale. So 100 + 0.000000000000000000 (scale 18) is `DEC_EOVERFLOW`, even though it adds 0: 100 does not fit in int64 with 18 decimals. Keep the amounts of one asset at one scale.
 - **mul/div/rescale** take the result scale and a rounding mode from the caller. Intermediates are 128-bit, so they never overflow.
-- **Errors:** functions return 0 (or a length) on success and a negative `DEC_E*` code on failure; `dec_from_str` returns 1 when it had to round. The output is left untouched on failure.
-- **Strings keep the scale:** `"1.50"` reads as `{150, 2}` and writes back as `"1.50"`.
+- **Errors:** functions return 0 (or a length) on success and a negative `DEC_E*` code on failure; `dec_from_str` returns 1 when it had to round. The output is left untouched on failure, so an ignored error is silent: a deposit that overflows leaves the balance as it was. The compiler therefore warns when the result of a function that can fail is ignored (define `DEC_MUST_CHECK` as nothing before including `sdec.h` to turn that off).
+- **Strings keep the scale:** `{150, 2}` writes as `"1.50"`, and `dec_from_str_auto` reads that back as `{150, 2}`; `dec_from_str` reads to the scale the caller gives.
 - **Thread safe:** no global state.
 
 Requires GCC or Clang, and a target with `__int128`: the 64-bit ones (x86_64, aarch64, ...) and wasm32, but not i386, armv7 or riscv32. `dec_t` needs it too, for the products and quotients of `dec_mul` and `dec_div`; elsewhere `sdec.h` stops the build with one clear error. Usable from C++. On x86_64 the 128/64 division is one `divq`; elsewhere, or with `-DDEC_PLAIN_C`, plain C with the same results.
@@ -45,16 +46,17 @@ The same on `__int128`, scale 0..38, for the few places that need it; the rest s
 | 18 | 1.70 × 10^20 | on-chain amounts (ETH and most ERC-20 tokens have 18 decimals) |
 | 38 | 1.70 | |
 
-- **32 bytes**, 16-byte aligned: `{__int128 coef; int64_t scale; int64_t reserved;}`. `reserved` is always 0, so that every byte is defined, as with `dec_t`.
+- **32 bytes**: `{__int128 coef; int64_t scale; int64_t reserved;}`. `reserved` is always 0, so that every byte is defined, as with `dec_t`. 8-byte aligned, not the 16 of a plain `__int128`, so it can live in memory from any allocator that aligns to 8.
 - **The same functions**, `dec128_` in place of `dec_`, with the same error codes, rounding modes and rules: `dec128_add`, `dec128_mul`, `dec128_from_str`, `dec128_str` and so on. `DEC128_INIT(coef, scale)`, `DEC128_STR_SIZE` (48).
 - **Conversions:** `dec128_from_dec(a)` is exact; `dec128_to_dec(&r, a)` fails with `DEC_EINVAL` for a scale past 18 and `DEC_EOVERFLOW` for a coef past int64 (rescale first).
 - **Speed:** values that fit in int64 take the 64-bit paths of `dec_t`, at 1.1 to 2.4 times its time (mostly about 1.5); larger ones take 128- and 256-bit arithmetic, still 2 to 11 times faster than mpdecimal (see Performance). On hot paths, keep `dec_t`.
 
 ```c
 dec128_t amount, price, quote;
-dec128_from_str(&amount, "1234567.123456789012345678", 18, DEC_ROUND_DOWN);   /* 18 decimals, past int64 */
-dec128_from_str(&price, "3456.78901234", 8, DEC_ROUND_DOWN);
-dec128_mul(&quote, amount, price, 8, DEC_ROUND_DOWN);                         /* 4267638067.36162853 */
+if (dec128_from_str(&amount, "1234567.123456789012345678", 18, DEC_ROUND_DOWN) < 0 ||   /* past int64 */
+    dec128_from_str(&price, "3456.78901234", 8, DEC_ROUND_DOWN) < 0 ||
+    dec128_mul(&quote, amount, price, 8, DEC_ROUND_DOWN) < 0)                           /* 4267638067.36162853 */
+    return -1;
 ```
 
 ## API
@@ -121,16 +123,17 @@ Typical exchange use: freeze funds for an order rounding `UP`, so the frozen amo
 
 ```
 make            # libsdec.a; or copy sdec.h and sdec.c into your project
-make test       # everything under ASan/UBSan, dec_str also under TSan; needs python3
+make test       # everything under ASan/UBSan, dec_str also under TSan; needs python3, uses clang too if installed
 make bench
 ```
 
 - `test/test_sdec.c`: every function, rounding mode and error, with hand-computed results; edge cases such as `NULL` with length 0, rounding up past 2^64 - 1, and strings of millions of digits with huge exponents.
-- `test/test_ref.c`: random inputs checked against `test/ref_dec.c`, the plain implementation before optimization: results, error codes, untouched outputs, mutated strings. 3M rounds, plus 1M on the `DEC_PLAIN_C` path.
+- `test/test_ref.c`: random inputs checked against `test/ref_dec.c`, the plain implementation before optimization: results, error codes, untouched outputs, mutated strings, with and without exponents. 3M rounds, plus 1M on the `DEC_PLAIN_C` path.
 - `test/test_str.c`: the `dec_str` ring, and 8 threads at once.
 - `test/test_sdec128.c`: every `dec128_t` function, with results worked out by hand or with Python's `decimal`; and on 300K random values that fit in int64, the same answers as `dec_t`.
 - `test/gen128.c` with `test/check128.py`: random `dec128_t` cases over the whole range of int128 and scales 0..38, checked with Python's integers and fractions: results, error codes, untouched outputs, mutated strings; and the 256/128-bit division itself on digits that reach its rare branches. 1M rounds, plus 300K on the `DEC_PLAIN_C` path.
-- `test/gen_pow10.py`: generates and verifies the reciprocal table used to divide by 10^k.
+- `test/gen_pow10.py`: generates the reciprocal table used to divide by 10^k, proves it for every 64-bit value, and checks that `sdec.c` has the same one.
+- `make pedantic`, part of `make test`: the two files compile without a warning under `-std=c11 -Wall -Wextra -Wpedantic`, and the header in C++11.
 
 ## Performance
 
@@ -183,7 +186,7 @@ The mpdecimal values are allocated once and reused, so most of its loops do not 
 | operations | add, sub, mul, div, rescale, cmp | also sqrt, exp, ln, log10, pow, fma, ... |
 | rounding modes | 4 | 8 |
 | errors | return codes | status flags, signals, traps |
-| code | ~1,700 lines | ~20,000 lines |
+| code | ~1,750 lines | ~20,000 lines |
 | license | MIT | BSD-2-Clause |
 
 **sdec fits** where every amount has a precision fixed in advance and the values stay within int64 (`dec_t`) or int128 (`dec128_t`): exchange matching and settlement, balances and ledgers, order books, risk checks, on-chain amounts; hot paths where nanoseconds matter; values kept in structs, shared memory or messages as is.
@@ -192,7 +195,7 @@ The mpdecimal values are allocated once and reused, so most of its loops do not 
 
 - values that do not fit: more than about 38 significant digits, or a large value with many decimals (at scale 38 the limit is 1.70);
 - intermediate results with a wide range, such as compound interest, or exp, ln, pow, sqrt;
-- precision or scale that varies at run time, or general decimal input of any size;
+- numbers of any size and precision, not known in advance;
 - the semantics of IEEE 754 decimal or of Python's `decimal`, including NaN and infinities.
 
 **double** fits neither: it cannot hold 0.1 exactly, and the errors pile up in sums and reconciliation.

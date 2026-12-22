@@ -2,8 +2,8 @@
 
 #include <string.h>
 
-typedef __int128 i128;
-typedef unsigned __int128 u128;
+__extension__ typedef __int128 i128;
+__extension__ typedef unsigned __int128 u128;
 
 /* strings with an exponent, for both types: defined with dec128_t below */
 static int parse_exp(const char *s, size_t len, int scale, int round, int *neg, u128 *mag);
@@ -11,8 +11,7 @@ static void count_decimals(const char *s, size_t len, int64_t *w, int64_t *k);
 
 static inline int has_exp(const char *s, size_t len)
 {
-    /* memchr must not see NULL, even for 0 bytes */
-    return len != 0 && (memchr(s, 'e', len) != NULL || memchr(s, 'E', len) != NULL);
+    return memchr(s, 'e', len) != NULL || memchr(s, 'E', len) != NULL;
 }
 
 /* 10^0 .. 10^19: 10^19 still fits in uint64 */
@@ -293,7 +292,7 @@ int dec_mul(dec_t *r, dec_t a, dec_t b, int scale, int round)
         return DEC_OK;
     }
 
-    i128 n = (i128)a.coef * b.coef;              /* exact: |n| < 2^126 */
+    i128 n = (i128)a.coef * b.coef;              /* exact: |n| <= 2^126 */
     int64_t c;
     if (k >= 0) {
         int neg = (a.coef < 0) != (b.coef < 0);
@@ -423,6 +422,8 @@ int dec_from_strn(dec_t *r, const char *s, size_t len, int scale, int round)
 {
     if (!scale_ok(scale) || !round_ok(round))
         return DEC_EINVAL;
+    if (len == 0)
+        return DEC_EINVAL;      /* s may be NULL: not even s + 0 is defined then */
 
     const char *p = s, *end = s + len;
     int neg = 0;
@@ -519,6 +520,9 @@ int dec_from_str(dec_t *r, const char *s, int scale, int round)
  */
 int dec_from_strn_auto(dec_t *r, const char *s, size_t len)
 {
+    if (len == 0)
+        return DEC_EINVAL;      /* s may be NULL */
+
     int64_t w, k;
     count_decimals(s, len, &w, &k);
 
@@ -796,14 +800,10 @@ static u128 udiv256_128(u128 nh, u128 nl, u128 d, u128 *rem)
             qh--;
             rhat += vn1;
         }
-        /* un[j..j+2] -= qh * v, which does not go below zero */
-        u128 p0 = (u128)qh * vn0, p1 = (u128)qh * vn1;
-        u128 m = (p0 >> 64) + (uint64_t)p1;
-        uint64_t t, b0, b1;
-        b0 = __builtin_sub_overflow(un[j], (uint64_t)p0, &un[j]);
-        b1 = __builtin_sub_overflow(un[j + 1], (uint64_t)m, &t);
-        b1 += __builtin_sub_overflow(t, b0, &un[j + 1]);
-        un[j + 2] -= (uint64_t)((p1 >> 64) + (m >> 64)) + b1;
+        /* U - qh * v: it is in 0..v-1, so its low 128 bits are all of it */
+        u128 rest = (((u128)un[j + 1] << 64) | un[j]) - qh * v;
+        un[j + 1] = (uint64_t)(rest >> 64);
+        un[j] = (uint64_t)rest;
         q[j] = qh;
     }
     *rem = (((u128)un[1] << 64) | un[0]) >> s;
@@ -860,7 +860,7 @@ static inline void set128(dec128_t *r, i128 coef, int64_t scale)
     r->reserved = 0;
 }
 
-int dec128_make(dec128_t *r, __int128 coef, int scale)
+int dec128_make(dec128_t *r, dec_int128 coef, int scale)
 {
     if (!scale128_ok(scale))
         return DEC_EINVAL;
@@ -1101,10 +1101,11 @@ static inline int isdigit_(char c)
 }
 
 /*
- * An exponent past 10^17 reads as about 10^17: no string has that many
- * digits, so the result is the same, and nint + scale + exp still fits in
- * an int64. (A cap near the number of digits would not do: 5,000,000
- * zeros after the dot and e30000000 must still be too large.)
+ * Digits of an exponent are taken in until it is 10^17 or more, so it stays
+ * below 10^18. No string has that many digits, so the result is the same as
+ * with the whole exponent, and nint + scale + exp still fits in an int64.
+ * (A cap near the number of digits would not do: 5,000,000 zeros after the
+ * dot and e30000000 must still be too large.)
  */
 #define EXP_CAP 100000000000000000LL
 
@@ -1251,6 +1252,8 @@ int dec128_from_strn(dec128_t *r, const char *s, size_t len, int scale, int roun
 {
     if (!scale128_ok(scale) || !round_ok(round))
         return DEC_EINVAL;
+    if (len == 0)
+        return DEC_EINVAL;      /* s may be NULL */
 
     const char *p = s, *end = s + len;
     int neg = 0;
@@ -1342,6 +1345,9 @@ int dec128_from_str(dec128_t *r, const char *s, int scale, int round)
 /* as dec_from_strn_auto */
 int dec128_from_strn_auto(dec128_t *r, const char *s, size_t len)
 {
+    if (len == 0)
+        return DEC_EINVAL;      /* s may be NULL */
+
     int64_t w, k;
     count_decimals(s, len, &w, &k);
 

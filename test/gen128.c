@@ -133,7 +133,8 @@ int main(int argc, char **argv)
             char t[96];
             if (!dec128_valid(a))
                 a.scale = rnd() % 39;
-            dec128_to_str(t, sizeof(t), a, rnd() & 1);
+            if (dec128_to_str(t, sizeof(t), a, rnd() & 1) < 0)
+                return 1;
             size_t len = strlen(t);
             switch (rnd() % 7) {
             case 5: case 6: {   /* an exponent, often near the digits */

@@ -60,7 +60,16 @@ static int is_untouched(dec128_t r)
 static void test_basics(void)
 {
     CHECK(sizeof(dec128_t) == 32);
-    CHECK(_Alignof(dec128_t) == 16);
+    CHECK(_Alignof(dec128_t) == 8);
+
+    /* at an address that is 8-byte aligned and no more */
+    char *mem = malloc(3 * sizeof(dec128_t));
+    dec128_t *at = (dec128_t *)(mem + ((uintptr_t)mem % 16 == 0 ? 8 : 0));
+    CHECK((uintptr_t)at % 16 == 8);
+    CHECK(dec128_mul(at, d("1.5"), d("2"), 2, DEC_ROUND_DOWN) == DEC_OK);
+    at[1] = at[0];
+    CHECK(dec128_add(at, at[0], at[1]) == DEC_OK && is(at[0], "6.00") && is(at[1], "3.00"));
+    free(mem);
 
     dec128_t r = untouched, wei = DEC128_INIT(1, 18);
     CHECK(is(wei, "0.000000000000000001"));
@@ -364,6 +373,35 @@ static char *long_str(int frac, size_t n, const char *tail)
     return s;
 }
 
+/*
+ * Every strn function on a buffer of exactly len bytes, for ASan to see a
+ * read past it, and on the same bytes with digits after them: the results
+ * must not depend on what follows.
+ */
+static uint64_t seed;
+static uint64_t rnd(void);
+
+static void test_exact_length(void)
+{
+    int differ = 0;
+    for (int i = 0; i < 300000; i++) {
+        size_t len = 1 + rnd() % 24;
+        char *b = malloc(len), w[48];
+        for (size_t j = 0; j < sizeof(w); j++)
+            w[j] = j < len ? "0123456789012345678901234.eE+-"[rnd() % 30] : "0123456789.e"[rnd() % 12];
+        memcpy(b, w, len);
+        int sc = (int)(rnd() % 19), rm = (int)(rnd() % 4);
+        dec_t x = DEC_INIT(111, 7), y = x;
+        dec128_t X = untouched, Y = untouched;
+        differ += dec_from_strn(&x, b, len, sc, rm) != dec_from_strn(&y, w, len, sc, rm);
+        differ += dec_from_strn_auto(&x, b, len) != dec_from_strn_auto(&y, w, len) || memcmp(&x, &y, sizeof(x)) != 0;
+        differ += dec128_from_strn(&X, b, len, sc, rm) != dec128_from_strn(&Y, w, len, sc, rm);
+        differ += dec128_from_strn_auto(&X, b, len) != dec128_from_strn_auto(&Y, w, len) || memcmp(&X, &Y, sizeof(X)) != 0;
+        free(b);
+    }
+    CHECK(differ == 0);
+}
+
 static void test_edges(void)
 {
     dec128_t r = untouched;
@@ -412,8 +450,8 @@ static int64_t rv(void)
 
 static int same(int e64, dec_t r64, int e128, dec128_t r128)
 {
-    if (e64 == DEC_EOVERFLOW)
-        return 1;                       /* dec128_t may well hold it */
+    if (e64 == DEC_EOVERFLOW)           /* dec128_t may hold it, but then past int64 */
+        return e128 == DEC_EOVERFLOW || (e128 >= 0 && (r128.coef > INT64_MAX || r128.coef < INT64_MIN));
     return e64 == e128 && (e64 < 0 || (r64.coef == r128.coef && r64.scale == r128.scale));
 }
 
@@ -434,9 +472,7 @@ static void test_like_dec(void)
         differ += !same(dec_rescale(&r, a, sc, rm), r, dec128_rescale(&R, A, sc, rm), R);
         char s1[DEC128_STR_SIZE], s2[DEC128_STR_SIZE];
         bool trim = rnd() & 1;
-        dec_to_str(s1, sizeof(s1), a, trim);
-        dec128_to_str(s2, sizeof(s2), A, trim);
-        differ += strcmp(s1, s2) != 0;
+        differ += dec_to_str(s1, sizeof(s1), a, trim) != dec128_to_str(s2, sizeof(s2), A, trim) || strcmp(s1, s2) != 0;
         differ += !same(dec_from_str(&r, s1, sc, rm), r, dec128_from_str(&R, s1, sc, rm), R);
         differ += !same(dec_from_str_auto(&r, s1), r, dec128_from_str_auto(&R, s1), R);
 
@@ -462,6 +498,7 @@ int main(void)
     test_rescale();
     test_str();
     test_edges();
+    test_exact_length();
     test_like_dec();
     if (fails) {
         printf("test_sdec128: %d of %d checks failed\n", fails, checks);

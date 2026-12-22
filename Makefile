@@ -1,8 +1,9 @@
 # sdec: simple decimal, fixed-point on int64.
-#   make            libsdec.a
+#   make            libsdec.a (position independent: it can go into a .so too)
 #   make test       all the tests, under ASan/UBSan; the random tests also
 #                   with the plain C path (DEC_PLAIN_C), dec_str under TSan.
-#                   Needs python3.
+#                   Needs python3; with clang installed, also its checks of
+#                   pointer arithmetic, which GCC does not have.
 #   make bench      timings
 #   make bench-mpdec  the same timings with mpdecimal (needs libmpdec)
 #   make clean
@@ -14,17 +15,24 @@ SAN     := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
 TESTS   := test/test_sdec test/test_ref test/test_ref_plain test/test_str test/test_str_tsan \
            test/test_sdec128 test/gen128 test/gen128_plain
 
-.PHONY: all test bench bench-mpdec clean
+# in trap mode clang needs none of its sanitizer libraries
+CLANG   := $(shell command -v clang 2>/dev/null)
+TRAP    := -O1 -g -fsanitize=undefined,pointer-overflow -fsanitize-trap=all
+ifneq ($(CLANG),)
+TESTS   += test/test_sdec_clang test/test_sdec128_clang
+endif
+
+.PHONY: all test pedantic bench bench-mpdec clean
 
 all: libsdec.a
 
 sdec.o: sdec.c sdec.h
-	$(CC) $(WARN) $(CFLAGS) -c sdec.c -o $@
+	$(CC) $(WARN) $(CFLAGS) -fPIC -c sdec.c -o $@
 
 libsdec.a: sdec.o
 	ar rcs $@ $^
 
-test: $(TESTS)
+test: $(TESTS) pedantic
 	./test/test_sdec
 	./test/test_ref 3000000
 	./test/test_ref_plain 1000000
@@ -33,7 +41,19 @@ test: $(TESTS)
 	./test/test_sdec128
 	./test/gen128 1000000 | python3 -I test/check128.py
 	./test/gen128_plain 300000 | python3 -I test/check128.py
-	python3 -I test/gen_pow10.py > /dev/null
+	python3 -I test/gen_pow10.py sdec.c
+ifneq ($(CLANG),)
+	./test/test_sdec_clang
+	./test/test_sdec128_clang
+endif
+
+# the two files build in a project that is strict about warnings
+pedantic:
+	$(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only sdec.c
+	$(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -DDEC_PLAIN_C -fsyntax-only sdec.c
+ifneq ($(shell command -v $(CXX) 2>/dev/null),)
+	$(CXX) -x c++ -std=c++11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -include sdec.h /dev/null
+endif
 
 test/test_sdec: test/test_sdec.c sdec.c sdec.h
 	$(CC) $(WARN) $(SAN) -I. sdec.c test/test_sdec.c -o $@
@@ -46,6 +66,12 @@ test/test_ref_plain: test/test_ref.c test/ref_dec.c test/ref_dec.h sdec.c sdec.h
 
 test/test_sdec128: test/test_sdec128.c sdec.c sdec.h
 	$(CC) $(WARN) $(SAN) -I. sdec.c test/test_sdec128.c -o $@
+
+test/test_sdec_clang: test/test_sdec.c sdec.c sdec.h
+	$(CLANG) $(WARN) $(TRAP) -I. sdec.c test/test_sdec.c -o $@
+
+test/test_sdec128_clang: test/test_sdec128.c sdec.c sdec.h
+	$(CLANG) $(WARN) $(TRAP) -I. sdec.c test/test_sdec128.c -o $@
 
 test/gen128: test/gen128.c sdec.c sdec.h
 	$(CC) $(WARN) $(SAN) -I. test/gen128.c -o $@
